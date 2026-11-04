@@ -64,7 +64,7 @@ private const val MAX_FONT_SCALE = 1.3f
 
 @Composable
 fun CircleToSearchTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = com.akslabs.circletosearch.utils.UIPreferences(LocalContext.current).isDarkMode(),
     // Dynamic color is available on Android 12+
     dynamicColor: Boolean = true,
     content: @Composable () -> Unit

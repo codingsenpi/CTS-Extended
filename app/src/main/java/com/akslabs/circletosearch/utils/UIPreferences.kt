@@ -68,7 +68,7 @@ class UIPreferences(context: Context) {
     }
     
     fun isDarkMode(): Boolean {
-        return prefs.getBoolean(KEY_DARK_MODE, false)
+        return prefs.getBoolean(KEY_DARK_MODE, true)
     }
     
     fun setDarkMode(isEnabled: Boolean) {
