@@ -65,7 +65,7 @@ android {
             )
             signingConfig = signingConfigs
                 .getByName("release")
-                .takeIf { it.storeFile?.exists() == true }
+                .takeIf { it.storeFile?.exists() == true } ?: signingConfigs.getByName("debug")
         }
         
         getByName("debug") {
