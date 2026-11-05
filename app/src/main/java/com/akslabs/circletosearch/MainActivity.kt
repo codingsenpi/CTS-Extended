@@ -57,14 +57,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.akslabs.circletosearch.onboarding.PixelCircleSearchOnboardingScreen
-import com.akslabs.circletosearch.ui.theme.CircleToSearchTheme
-import com.akslabs.circletosearch.ui.wobblepulldown.WobbleDeviceInfoActivity
-import com.akslabs.circletosearch.ui.wobblepulldown.WobbleHomeScreen
-import com.akslabs.circletosearch.ui.wobblepulldown.isA11yGranted
-import com.akslabs.circletosearch.ui.wobblepulldown.isAssistantGranted
+import com.akslabs.circletosearch.ui.MainScaffold
 import com.akslabs.circletosearch.ui.components.DonateBottomSheet
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
+import com.akslabs.circletosearch.ui.theme.CircleToSearchTheme
 
 class MainActivity : ComponentActivity() {
 
@@ -101,87 +96,7 @@ class MainActivity : ComponentActivity() {
                             }
                         )
                     } else {
-                        var currentScreen by remember {
-                            mutableStateOf(if (pendingSettingsPage != null) "settings" else "home")
-                        }
-                        LaunchedEffect(navTick) {
-                            if (navTick > 0 && pendingSettingsPage != null) {
-                                currentScreen = "settings"
-                            }
-                        }
-                        androidx.compose.animation.Crossfade(targetState = currentScreen) { screen ->
-                            when (screen) {
-                                "settings" -> key(navTick) {
-                                    com.akslabs.circletosearch.ui.OverlaySettingsScreen(
-                                        onBack = {
-                                            pendingSettingsPage = null
-                                            currentScreen = "home"
-                                        },
-                                        initialPage = pendingSettingsPage,
-                                    )
-                                }
-                                else -> {
-                                    var wobbleTick by remember { mutableStateOf(0) }
-                                    var wizardBackdrop by remember { mutableStateOf(false) }
-                                    val wizardScope = rememberCoroutineScope()
-                                    val wizardLauncher = rememberLauncherForActivityResult(
-                                        ActivityResultContracts.StartActivityForResult()
-                                    ) { result ->
-                                        if (result.resultCode == Activity.RESULT_OK) {
-                                            wobbleTick++
-                                        }
-                                        wizardScope.launch {
-                                            delay(400)
-                                            wizardBackdrop = false
-                                        }
-                                    }
-                                    LaunchedEffect(Unit) {
-                                        val granted = isA11yGranted(context) || isAssistantGranted(context)
-                                        if (!granted) {
-                                            wizardBackdrop = true
-                                            val intent = Intent(context, WobbleDeviceInfoActivity::class.java)
-                                                .putExtra(WobbleDeviceInfoActivity.EXTRA_SETUP_WIZARD, true)
-                                            val options = androidx.core.app.ActivityOptionsCompat.makeCustomAnimation(
-                                                context,
-                                                R.anim.anim_slide_in_top,
-                                                R.anim.anim_stay,
-                                            )
-                                            wizardLauncher.launch(intent, options)
-                                        }
-                                    }
-                                    Box(modifier = Modifier.fillMaxSize()) {
-                                        WobbleHomeScreen(
-                                            onOpenDeviceInfo = {
-                                                val intent = Intent(context, WobbleDeviceInfoActivity::class.java)
-                                                val options = androidx.core.app.ActivityOptionsCompat.makeCustomAnimation(
-                                                    context,
-                                                    R.anim.anim_slide_in_top,
-                                                    R.anim.anim_stay,
-                                                )
-                                                context.startActivity(intent, options.toBundle())
-                                            },
-                                            onOpenSettings = { page ->
-                                                pendingSettingsPage = page
-                                                currentScreen = "settings"
-                                            },
-                                            wobbleEvent = wobbleTick,
-                                            contentPadding = WindowInsets.systemBars.asPaddingValues(),
-                                        )
-                                        AnimatedVisibility(
-                                            visible = wizardBackdrop,
-                                            enter = EnterTransition.None,
-                                            exit = fadeOut(animationSpec = tween(durationMillis = 300)),
-                                        ) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .fillMaxSize()
-                                                    .background(Color.Black.copy(alpha = 0.10f)),
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
+                        MainScaffold(initialPage = pendingSettingsPage)
                     }
                 }
             }
@@ -396,7 +311,7 @@ fun SupportDialogHost(showDonateSheet: MutableState<Boolean>) {
     if (showDonateSheet.value) {
         DonateBottomSheet(
             onDismiss = { showDonateSheet.value = false },
-            onDonateOptionSelected = { url ->
+            onDonateOptionSelected = { url: String ->
                 try {
                     val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
                     context.startActivity(intent)
