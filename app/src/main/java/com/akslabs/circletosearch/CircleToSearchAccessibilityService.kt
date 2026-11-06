@@ -1006,8 +1006,13 @@ class CircleToSearchAccessibilityService : AccessibilityService() {
 
     private fun takeScreenshotNow(searchModeOverride: Boolean?) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val targetDisplay = try {
+                display?.displayId ?: Display.DEFAULT_DISPLAY
+            } catch (_: Exception) {
+                Display.DEFAULT_DISPLAY
+            }
             takeScreenshot(
-                Display.DEFAULT_DISPLAY,
+                targetDisplay,
                 executor,
                 object : TakeScreenshotCallback {
                     override fun onSuccess(screenshot: ScreenshotResult) {
@@ -1041,7 +1046,10 @@ class CircleToSearchAccessibilityService : AccessibilityService() {
                     }
 
                     override fun onFailure(errorCode: Int) {
-                        android.util.Log.e("CircleToSearch", "Screenshot failed with error code: $errorCode")
+                        android.util.Log.e("CircleToSearch", "Screenshot failed on display $targetDisplay with error code: $errorCode")
+                        if (targetDisplay != Display.DEFAULT_DISPLAY) {
+                            takeScreenshot(Display.DEFAULT_DISPLAY, executor, this)
+                        }
                     }
                 }
             )

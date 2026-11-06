@@ -198,22 +198,20 @@ class AssistSessionService : VoiceInteractionSessionService() {
             }
 
             // No screenshot in args (e.g. plain assist invocation). Modern Android versions
-            // may never deliver onHandleScreenshot, so kick off a capture shortly after
-            // showing; whichever source (the fallback or the system screenshot) arrives
-            // first wins. Without the accessibility service wait a little longer for the
-            // system screenshot requested via SHOW_WITH_SCREENSHOT.
+            // may deliver onHandleScreenshot asynchronously, so kick off a capture shortly after
+            // showing if nothing arrived. Whichever source arrives first wins, and a late-arriving
+            // system screenshot will still update BitmapRepository.
             captureLaunched = false
             val a11yAvailable = CircleToSearchAccessibilityService.instance != null
-            val fallbackDelayMs = if (a11yAvailable) 250L else 1200L
+            val fallbackDelayMs = if (a11yAvailable) 500L else 1200L
             sessionHandler.postDelayed({
-                if (captureLaunched) return@postDelayed
-                captureLaunched = true
+                if (captureLaunched || BitmapRepository.getScreenshot() != null) return@postDelayed
                 if (CircleToSearchAccessibilityService.instance != null) {
+                    captureLaunched = true
                     android.util.Log.d("AssistSessionService", "Using accessibility capture fallback")
                     CircleToSearchAccessibilityService.triggerCapture()
                 } else {
-                    android.util.Log.d("AssistSessionService", "No capture source available; launching overlay directly")
-                    launchOverlayDirectly()
+                    android.util.Log.w("AssistSessionService", "No capture source available")
                 }
             }, fallbackDelayMs)
         }
@@ -227,17 +225,16 @@ class AssistSessionService : VoiceInteractionSessionService() {
             super.onHandleScreenshot(screenshot)
             android.util.Log.d("AssistSessionService", "onHandleScreenshot received, bitmap null? ${screenshot == null}")
 
-            if (captureLaunched) {
-                android.util.Log.d("AssistSessionService", "Screenshot arrived after fallback already launched; ignoring")
-                return
+            if (screenshot != null && !screenshot.isRecycled) {
+                BitmapRepository.setScreenshot(screenshot)
+                if (!captureLaunched) {
+                    captureLaunched = true
+                    launchOverlayDirectly()
+                }
+            } else if (!captureLaunched && CircleToSearchAccessibilityService.instance != null) {
+                captureLaunched = true
+                CircleToSearchAccessibilityService.triggerCapture()
             }
-            captureLaunched = true
-
-            // 1. Save screenshot to repository
-            BitmapRepository.setScreenshot(screenshot)
-
-            // 2. Launch the search overlay
-            launchOverlayDirectly()
         }
 
         private fun launchOverlayDirectly() {

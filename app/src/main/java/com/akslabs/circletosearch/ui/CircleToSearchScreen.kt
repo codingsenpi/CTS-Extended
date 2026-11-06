@@ -411,6 +411,7 @@ fun CircleToSearchScreen(
     
     // New Sheet States
     var showMoreAppsSheet by remember { mutableStateOf(false) }
+    var showMoreToolsMenu by remember { mutableStateOf(false) }
     var showDonateSheet by remember { mutableStateOf(false) }
 
     // Material You logic for colors
@@ -501,7 +502,8 @@ fun CircleToSearchScreen(
     var selectedEngine by remember(searchEngines) { mutableStateOf<SearchEngine>(searchEngines.first()) }
     var searchUrl by remember { mutableStateOf<String?>(null) }
     var hostedImageUrl by remember { mutableStateOf<String?>(null) }
-    var pageBackgroundColor by remember { mutableStateOf(Color.White) }
+    var isDarkMode by remember { mutableStateOf(uiPreferences.isDarkMode()) }
+    var pageBackgroundColor by remember(isDarkMode) { mutableStateOf(if (isDarkMode) Color(0xFF161616) else Color.White) }
     var refreshingEngine by remember { mutableStateOf<SearchEngine?>(null) }
     var isLoading by remember { mutableStateOf(false) }
     
@@ -510,7 +512,6 @@ fun CircleToSearchScreen(
     val initialDesktopMode = uiPreferences.isDesktopMode() // Global default
     var desktopModeEngines by remember { mutableStateOf<Set<SearchEngine>>(if(initialDesktopMode) searchEngines.toSet() else emptySet()) }
     
-    var isDarkMode by remember { mutableStateOf(uiPreferences.isDarkMode()) }
     var showGradientBorder by remember { mutableStateOf(uiPreferences.isShowGradientBorder()) }
     
     // Back gesture handler for QR sheet
@@ -527,6 +528,10 @@ fun CircleToSearchScreen(
     // the sheet never shows a Material color that clashes with the page.
     fun samplePageBackgroundColor(view: WebView?) {
         if (view == null) return
+        if (isDarkMode) {
+            pageBackgroundColor = Color(0xFF161616)
+            return
+        }
         val js = "(function(){var b=getComputedStyle(document.body).backgroundColor;" +
             "if(b==='rgba(0, 0, 0, 0)'||b==='transparent'){b=getComputedStyle(document.documentElement).backgroundColor;}" +
             "return b;})()"
@@ -734,9 +739,10 @@ fun CircleToSearchScreen(
 
     fun endCircleDrag() {
         val bmp = screenshot
-        // View size in px — with no bitmap the old behavior (degenerate rect) is kept.
-        val viewW = bmp?.let { if (canvasSizePx.width > 0) canvasSizePx.width else it.width } ?: 0
-        val viewH = bmp?.let { if (canvasSizePx.height > 0) canvasSizePx.height else it.height } ?: 0
+        val defaultW = context.resources.displayMetrics.widthPixels
+        val defaultH = context.resources.displayMetrics.heightPixels
+        val viewW = bmp?.let { if (canvasSizePx.width > 0) canvasSizePx.width else it.width } ?: defaultW
+        val viewH = bmp?.let { if (canvasSizePx.height > 0) canvasSizePx.height else it.height } ?: defaultH
         if (isResizing) {
             isResizing = false
             activeHandle = null
@@ -766,16 +772,24 @@ fun CircleToSearchScreen(
                 (maxY + border).toInt().coerceAtMost(viewH)
             )
 
+            currentPathPoints.clear() // Clear path points so strokes never linger
+
             if (rect.width() > 10 && rect.height() > 10) {
-                selectionRect = rect
-                currentPathPoints.clear() // Hide the drawn circle
                 if (bmp != null) {
+                    selectionRect = rect
                     val t = fitMapping(viewW.toFloat(), viewH.toFloat(), bmp.width.toFloat(), bmp.height.toFloat())
                     selectedBitmap = ImageUtils.cropBitmap(bmp, fitCrop(rect, t, bmp.width, bmp.height))
-                }
-                scope.launch {
-                    selectionAnim.animateTo(1f, tween(600))
-                    isSearching = true
+                    scope.launch {
+                        selectionAnim.animateTo(1f, tween(600))
+                        isSearching = true
+                    }
+                } else {
+                    android.widget.Toast.makeText(
+                        context,
+                        context.getString(R.string.toast_accessibility_permission_needed),
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                    onClose()
                 }
             }
         }
@@ -856,6 +870,10 @@ fun CircleToSearchScreen(
             
             // Caching & Performance - must be set on WebView directly
             setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+            setBackgroundColor(if (isDarkMode) android.graphics.Color.parseColor("#121212") else android.graphics.Color.WHITE)
+            if (isDarkMode && androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING)) {
+                androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, true)
+            }
             
             settings.apply {
                 javaScriptEnabled = true
@@ -965,6 +983,11 @@ fun CircleToSearchScreen(
                 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
+                    if (isDarkMode && view != null) {
+                        view.setBackgroundColor(android.graphics.Color.parseColor("#121212"))
+                        val preDark = "(function() { var s = document.createElement('style'); s.innerHTML = 'html, body { background-color: #121212 !important; color: #fff !important; }'; if (document.head) document.head.appendChild(s); else if (document.documentElement) document.documentElement.appendChild(s); })();"
+                        view.evaluateJavascript(preDark, null)
+                    }
                     if (url != null && url.contains("google.") && view != null) {
                         android.util.Log.d("LensDiag", "NAV $url")
                         installNetDiag(view)
@@ -1159,13 +1182,13 @@ fun CircleToSearchScreen(
             sheetSwipeEnabled = true,
             sheetContent = {
                 // Bottom Sheet Content (Results)
-                // Background tracks the loaded page's own background color so the
-                // tab strip matches the webpage instead of Material surface colors.
+                // Dark mode uses dark surface container, light mode tracks page color
+                val sheetBgColor = if (isDarkMode) Color(0xFF161616) else pageBackgroundColor
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .height(800.dp)
-                        .background(pageBackgroundColor, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
+                        .background(sheetBgColor, RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
                 ) {
                 Spacer(modifier = Modifier.height(16.dp))
 
@@ -1174,7 +1197,7 @@ fun CircleToSearchScreen(
                     selectedTabIndex = searchEngines.indexOf(selectedEngine),
                     edgePadding = 16.dp,
                     containerColor = Color.Transparent,
-                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    contentColor = if (isDarkMode) Color.White else MaterialTheme.colorScheme.onSurface,
                     divider = {},
                     indicator = {}
                 ) {
@@ -1200,16 +1223,27 @@ fun CircleToSearchScreen(
                                     ),
                                     modifier = Modifier
                                         .background(
-                                            pageBackgroundColor,
+                                            if (isDarkMode) {
+                                                if (selected) Color(0xFF2C2C2C) else Color(0xFF1E1E1E)
+                                            } else {
+                                                pageBackgroundColor
+                                            },
                                             RoundedCornerShape(16.dp)
                                         )
                                         .border(
                                              width = 1.dp,
-                                             color = if(selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.5f) else Color.Transparent,
+                                             color = if (selected) {
+                                                 if (isDarkMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)
+                                                 else MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+                                             } else Color.Transparent,
                                              shape = RoundedCornerShape(16.dp)
                                         )
                                         .padding(horizontal = 16.dp, vertical = 8.dp),
-                                    color = if (selected) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
+                                    color = if (selected) {
+                                        if (isDarkMode) Color.White else MaterialTheme.colorScheme.onSecondaryContainer
+                                    } else {
+                                        if (isDarkMode) Color(0xFFAAAAAA) else MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
                                 )
                             }
                         )
@@ -1219,6 +1253,9 @@ fun CircleToSearchScreen(
                 // Reset everything when bitmap changes (new area selected)
                 LaunchedEffect(selectedBitmap) {
                     hostedImageUrl = null
+                    refreshingEngine = null
+                    searchUrl = null
+                    pageBackgroundColor = if (isDarkMode) Color(0xFF161616) else Color.White
                     refreshingEngine = null
                     searchUrl = null
                     preloadedUrls.clear()
@@ -1669,6 +1706,7 @@ fun CircleToSearchScreen(
                                 onDragStart = { beginCircleDrag(it) },
                                 onDrag = { change, _ -> moveCircleDrag(change) },
                                 onDragEnd = { endCircleDrag() },
+                                onDragCancel = { currentPathPoints.clear() },
                             )
                         }
                 ) {
@@ -1927,244 +1965,129 @@ fun CircleToSearchScreen(
                 }
             }
 
-            // 5. Bottom Bar — Material 3 Expressive two-row card
+            // 5. Bottom Bar — Minimalist Material 3 Expressive single-row bar
             androidx.compose.animation.AnimatedVisibility(
                 visible = isUIVisible && !isEntityExtractMode && !isTranslatorMode && !wordSelected,
                 enter = slideInVertically(
-                    initialOffsetY = { it }, // slides up from below
+                    initialOffsetY = { it },
                     animationSpec = tween(300, easing = androidx.compose.animation.core.CubicBezierEasing(0f, 0f, 0.2f, 1f))
                 ) + fadeIn(animationSpec = tween(300)),
                 exit = slideOutVertically(
-                    targetOffsetY = { it }, // slides back down
+                    targetOffsetY = { it },
                     animationSpec = tween(200, easing = androidx.compose.animation.core.CubicBezierEasing(0.4f, 0f, 1f, 1f))
                 ) + fadeOut(animationSpec = tween(200)),
                 modifier = Modifier.align(Alignment.BottomCenter).zIndex(2000f)
             ) {
-                // ── Outer card container ──────────────────────────────────────────
                 androidx.compose.material3.Surface(
                     modifier = Modifier
-                        .align(Alignment.BottomCenter)
                         .navigationBarsPadding()
                         .fillMaxWidth()
-                        .padding(horizontal = 12.dp, vertical = 16.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     shape = RoundedCornerShape(28.dp),
                     color = MaterialTheme.colorScheme.surfaceContainerHigh,
-                    shadowElevation = 8.dp,
-                    tonalElevation = 4.dp
+                    shadowElevation = 6.dp,
+                    tonalElevation = 3.dp
                 ) {
-                    Column(
+                    Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(horizontal = 10.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        // ── ROW 1: Search Pill + Instant Actions (Song, Translate) ──
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            // Main Search Pill
-                            androidx.compose.material3.Surface(
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .height(60.dp),
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surfaceContainer,
-                                tonalElevation = 2.dp
-                            ) {
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .padding(horizontal = 14.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    // App logo
-                                    Image(
-                                        painter = painterResource(id = com.akslabs.circletosearch.R.drawable.circletosearch),
-                                        contentDescription = stringResource(R.string.cd_logo),
-                                        modifier = Modifier
-                                            .size(44.dp)
-                                            .clickable {
-                                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                                scope.launch { scaffoldState.bottomSheetState.expand() }
-                                            }
-                                    )
-
-                                    Spacer(modifier = Modifier.weight(1f))
-
-                                    // Lens Button
-                                    IconButton(
-                                        onClick = {
-                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                            if (screenshot != null) {
-                                                // Trigger Lens directly as this is the explicit Lens button
-                                                // but do NOT change the global preference.
-                                                val path = ImageUtils.saveBitmap(context, screenshot)
-                                                val uri = android.net.Uri.fromFile(java.io.File(path))
-                                                searchWithGoogleLens(uri, context)
-                                                onClose()
-                                            }
-                                        },
-                                        modifier = Modifier.size(44.dp)
-                                    ) {
-                                        Icon(painterResource(id = com.akslabs.circletosearch.R.drawable.circletosearch), contentDescription = stringResource(R.string.cd_lens), tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(26.dp))
-                                    }
-                                }
-                            }
-
-                            // Circular Button: Translate
-                            // Short press: freeze CTS (chrome hides, screenshot stays) and run the module's
-                            //   translator overlay on the capture; close/back returns to Circle to Search.
-                            // Long press: close CTS and run the same overlay on the real screen (bubble behavior).
-                            Box(
-                                modifier = Modifier
-                                    .size(60.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.surfaceContainer)
-                                    .combinedClickable(
-                                        onClick = {
-                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                            val bmp = screenshot
-                                            if (bmp == null) {
-                                                android.widget.Toast.makeText(context, context.getString(R.string.toast_translate_unavailable), android.widget.Toast.LENGTH_SHORT).show()
-                                                return@combinedClickable
-                                            }
-                                            selectionRect = null
-                                            selectedBitmap = null
-                                            isSearching = false
-                                            currentPathPoints.clear()
-                                            scope.launch { selectionAnim.snapTo(0f) }
-
-                                            val translatorService = CircleToSearchAccessibilityService.instance
-                                            if (translatorService != null) {
-                                                isTranslatorMode = true
-                                                // OCR starts now; only the overlay chrome waits for the hide delay.
-                                                val started = translatorService.translateCapturedScreen(bmp, TRANSLATE_HIDE_DELAY_MS, onClosed = {
-                                                    isTranslatorMode = false
-                                                })
-                                                if (started) return@combinedClickable
-                                                isTranslatorMode = false
-                                            }
-                                            // No accessibility service (or its bridge failed):
-                                            // show the module's translate overlay hosted in our
-                                            // own activity — same OverlayUI chrome as the a11y path.
-                                            isTranslatorMode = true
-                                            val startedTranslate = com.akslabs.circletosearch.AssistantTranslateOverlay.start(bmp, TRANSLATE_HIDE_DELAY_MS) {
-                                                isTranslatorMode = false
-                                            }
-                                            if (!startedTranslate) {
-                                                isTranslatorMode = false
-                                                android.widget.Toast.makeText(context, context.getString(R.string.toast_translate_unavailable), android.widget.Toast.LENGTH_SHORT).show()
-                                            }
-                                        },
-                                        onLongClick = {
-                                            translateLiveScreen()
+                        // ── Translate Button (Circle) ─────────────────────────────────
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .background(MaterialTheme.colorScheme.surfaceContainer)
+                                .combinedClickable(
+                                    onClick = {
+                                        haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                        val bmp = screenshot
+                                        if (bmp == null) {
+                                            android.widget.Toast.makeText(context, context.getString(R.string.toast_translate_unavailable), android.widget.Toast.LENGTH_SHORT).show()
+                                            return@combinedClickable
                                         }
-                                    ),
-                                contentAlignment = Alignment.Center
+                                        selectionRect = null
+                                        selectedBitmap = null
+                                        isSearching = false
+                                        currentPathPoints.clear()
+                                        scope.launch { selectionAnim.snapTo(0f) }
+
+                                        val translatorService = CircleToSearchAccessibilityService.instance
+                                        if (translatorService != null) {
+                                            isTranslatorMode = true
+                                            val started = translatorService.translateCapturedScreen(bmp, TRANSLATE_HIDE_DELAY_MS, onClosed = {
+                                                isTranslatorMode = false
+                                            })
+                                            if (started) return@combinedClickable
+                                            isTranslatorMode = false
+                                        }
+                                        isTranslatorMode = true
+                                        val startedTranslate = com.akslabs.circletosearch.AssistantTranslateOverlay.start(bmp, TRANSLATE_HIDE_DELAY_MS) {
+                                            isTranslatorMode = false
+                                        }
+                                        if (!startedTranslate) {
+                                            isTranslatorMode = false
+                                            android.widget.Toast.makeText(context, context.getString(R.string.toast_translate_unavailable), android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    },
+                                    onLongClick = { translateLiveScreen() }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                painterResource(id = com.akslabs.circletosearch.R.drawable.translate_indic_24px),
+                                contentDescription = stringResource(R.string.cd_translate),
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        // ── Central Search Pill ───────────────────────────────────────
+                        androidx.compose.material3.Surface(
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .clickable {
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    scope.launch { scaffoldState.bottomSheetState.expand() }
+                                },
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceContainer,
+                            tonalElevation = 1.dp
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(horizontal = 14.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    painterResource(id = com.akslabs.circletosearch.R.drawable.translate_indic_24px),
-                                    contentDescription = stringResource(R.string.cd_translate),
-                                    tint = MaterialTheme.colorScheme.onSurface
+                                Image(
+                                    painter = painterResource(id = com.akslabs.circletosearch.R.drawable.circletosearch),
+                                    contentDescription = stringResource(R.string.cd_logo),
+                                    modifier = Modifier.size(26.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = "Circle or tap to search",
+                                    style = MaterialTheme.typography.bodyMedium.copy(
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = 13.5.sp
+                                    ),
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
                                 )
                             }
                         }
 
-                        // ── ROW 2: Action buttons ───────────────────────────────
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 0.dp), // Maximize space for labels
-                            horizontalArrangement = Arrangement.Center,
-                            verticalAlignment = Alignment.Bottom
-                        ) {
-                            @Composable
-                            fun BottomBarButton(
-                                label: String, 
-                                icon: @Composable () -> Unit, 
-                                enabled: Boolean = true,
-                                onClick: () -> Unit
-                            ) {
-                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.BottomCenter) {
-                                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                        FilledTonalIconButton(
-                                            onClick = { 
-                                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                                onClick() 
-                                            },
-                                            enabled = enabled,
-                                            modifier = Modifier.size(48.dp),
-                                            colors = IconButtonDefaults.filledTonalIconButtonColors(
-                                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                                contentColor = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
-                                                disabledContainerColor = MaterialTheme.colorScheme.surfaceContainer,
-                                                disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
-                                            )
-                                        ) { icon() }
-                                        
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        
-                                        Text(
-                                            text = label, 
-                                            style = MaterialTheme.typography.labelSmall.copy(
-                                                fontSize = 10.5.sp, 
-                                                lineHeight = 12.sp,
-                                                letterSpacing = (-0.4).sp,
-                                                fontWeight = FontWeight.Medium
-                                            ), 
-                                            color = if (enabled) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f), 
-                                            textAlign = TextAlign.Center, 
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Visible,
-                                            modifier = Modifier.padding(horizontal = 0.dp)
-                                        )
-                                    }
-                                }
-                            }
-
-                            // Camera — open the translator module's live camera directly.
-                            // CLEAR_TASK so backing out of the camera returns here instead
-                            // of any module screen left over from a previous session.
-                            BottomBarButton(stringResource(R.string.label_camera), {
-                                Icon(painterResource(id = dev.davidv.translator.R.drawable.camera), null, modifier = Modifier.size(22.dp))
-                            }) {
-                                // Clear any lingering translator overlay windows so a
-                                // stale touchable result/select window can't intercept
-                                // taps inside the camera screen.
-                                CircleToSearchAccessibilityService.instance?.closeTranslateOverlay()
-                                val cameraIntent = android.content.Intent(context, dev.davidv.translator.MainActivity::class.java)
-                                    .putExtra(dev.davidv.translator.MainActivity.EXTRA_OPEN_LIVE_CAMERA, true)
-                                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
-                                runCatching {
-                                    context.startActivity(cameraIntent)
-                                }.onFailure {
-                                    android.widget.Toast.makeText(context, context.getString(R.string.toast_translate_unavailable), android.widget.Toast.LENGTH_SHORT).show()
-                                }
-                            }
-
-                            // More Apps
-//                            BottomBarButton("More Apps", { Icon(Icons.Default.Apps, null) }) {
-//                                showMoreAppsSheet = true
-//                            }
-
-                            // Pin
-//                            val isPinEnabled = selectedBitmap != null
-//                            BottomBarButton(
-//                                label = "Pin",
-//                                icon = { Icon(Icons.Default.PushPin, contentDescription = null, modifier = Modifier.size(22.dp)) },
-//                                enabled = isPinEnabled
-//                            ) {
-//                                selectedBitmap?.let { bmp ->
-//                                    CircleToSearchAccessibilityService.pinArea(bmp, selectionRect ?: android.graphics.Rect())
-//                                    (context as? android.app.Activity)?.finish()
-//                                }
-//                            }
-
-                            // Smart Entity Extractor — instant OCR over the screenshot using
-                            // the translator module's recognition (no Tesseract, no re-OCR).
-                            BottomBarButton(stringResource(R.string.label_smartscan), { Icon(Icons.Default.Search, null, modifier = Modifier.size(22.dp)) }) {
+                        // ── SmartScan Button ──────────────────────────────────────────
+                        FilledTonalIconButton(
+                            onClick = {
+                                haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
                                 isEntityExtractMode = true
                                 if (detectedEntities.isEmpty() && !isExtractingEntities) {
                                     isExtractingEntities = true
@@ -2180,14 +2103,11 @@ fun CircleToSearchScreen(
                                             return@launch
                                         }
                                         val entities = mutableListOf<SmartEntity>()
-
                                         val urlRegex = android.util.Patterns.WEB_URL.toRegex()
                                         val emailRegex = android.util.Patterns.EMAIL_ADDRESS.toRegex()
                                         val phoneRegexLine = Regex("""(\+?[\d\s\-\(\).]{9,20})""")
                                         val upiRegex = Regex("""[a-zA-Z0-9.\-_]{2,256}@[a-zA-Z]{2,64}""")
 
-                                        // Group recognized words into lines; phone matches map into
-                                        // the line's union bounds by character ratio, like before.
                                         sourceWords.groupBy { it.lineIndex }.forEach { (_, lineWords) ->
                                             val lineText = lineWords.joinToString(" ") { it.text }
                                             var left = Float.MAX_VALUE
@@ -2231,62 +2151,124 @@ fun CircleToSearchScreen(
                                         }
                                         kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                             isExtractingEntities = false
-                                            // Discard results if the canvas image changed mid-scan.
                                             if (scanGeneration == entityScanGeneration) {
                                                 detectedEntities = entities
                                             }
                                         }
                                     }
                                 }
-                            }
+                            },
+                            modifier = Modifier.size(48.dp),
+                            colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                contentColor = MaterialTheme.colorScheme.onSurface
+                            )
+                        ) {
+                            Icon(
+                                Icons.Default.Search,
+                                contentDescription = stringResource(R.string.label_smartscan),
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
 
-                            // Donate
-//                            BottomBarButton("Donate", { Icon(painterResource(id = com.akslabs.circletosearch.R.drawable.donation), null, modifier = Modifier.size(22.dp)) }) {
-//                                showDonateSheet = true
-//                            }
-
-                            // QR Scan
-                            BottomBarButton(stringResource(R.string.label_scan_qr), { Icon(Icons.Default.QrCode, null) }) {
-                                qrScanBitmap = selectedBitmap ?: screenshot
-                                showQrSheet = true
-                            }
-
-                            // Fullscreen
-                            BottomBarButton(stringResource(R.string.label_fullscreen), { Icon(Icons.Default.Fullscreen, null) }) {
-                                if (screenshot != null) {
-                                    // Full-image selection in screen space (view size, not bitmap size).
-                                    val viewW = if (canvasSizePx.width > 0) canvasSizePx.width else screenshot.width
-                                    val viewH = if (canvasSizePx.height > 0) canvasSizePx.height else screenshot.height
-                                    selectionRect = Rect(0, 0, viewW, viewH)
-                                    currentPathPoints.clear()
-                                    scope.launch { 
-                                        selectionAnim.snapTo(0f)
-                                        selectionAnim.animateTo(1f, tween(600))
-                                        selectedBitmap = screenshot
-                                        isSearching = true 
-                                    }
-                                }
-                            }
-
-                            // Gallery — pick an image and run Circle to Search on it
-                            BottomBarButton(stringResource(R.string.label_gallery), { Icon(painterResource(id = com.akslabs.circletosearch.R.drawable.ic_gallery), null, modifier = Modifier.size(22.dp)) }) {
-                                pickImageLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        // ── More Options Button & Dropdown ────────────────────────────
+                        Box(contentAlignment = Alignment.Center) {
+                            FilledTonalIconButton(
+                                onClick = {
+                                    haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                    showMoreToolsMenu = true
+                                },
+                                modifier = Modifier.size(48.dp),
+                                colors = IconButtonDefaults.filledTonalIconButtonColors(
+                                    containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                                    contentColor = MaterialTheme.colorScheme.onSurface
+                                )
+                            ) {
+                                Icon(
+                                    Icons.Default.MoreVert,
+                                    contentDescription = stringResource(R.string.action_more_options),
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
 
-                            // Screen — translate the current live screen (same as long-pressing
-                            // Translate). Only with accessibility: assistant permission can't
-                            // offer the live screen behavior, so the button is hidden.
-                            if (CircleToSearchAccessibilityService.instance != null) {
-                                BottomBarButton(stringResource(R.string.label_translate_screen), {
-                                    Icon(
-                                        painterResource(id = com.akslabs.circletosearch.R.drawable.translate_screen),
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface
+                            androidx.compose.material3.DropdownMenu(
+                                expanded = showMoreToolsMenu,
+                                onDismissRequest = { showMoreToolsMenu = false },
+                                shape = RoundedCornerShape(20.dp),
+                                tonalElevation = 6.dp
+                            ) {
+                                // QR Scan
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.label_scan_qr)) },
+                                    leadingIcon = { Icon(Icons.Default.QrCode, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        showMoreToolsMenu = false
+                                        qrScanBitmap = selectedBitmap ?: screenshot
+                                        showQrSheet = true
+                                    }
+                                )
+
+                                // Fullscreen
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.label_fullscreen)) },
+                                    leadingIcon = { Icon(Icons.Default.Fullscreen, contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        showMoreToolsMenu = false
+                                        if (screenshot != null) {
+                                            val viewW = if (canvasSizePx.width > 0) canvasSizePx.width else screenshot.width
+                                            val viewH = if (canvasSizePx.height > 0) canvasSizePx.height else screenshot.height
+                                            selectionRect = Rect(0, 0, viewW, viewH)
+                                            currentPathPoints.clear()
+                                            scope.launch {
+                                                selectionAnim.snapTo(0f)
+                                                selectionAnim.animateTo(1f, tween(600))
+                                                selectedBitmap = screenshot
+                                                isSearching = true
+                                            }
+                                        }
+                                    }
+                                )
+
+                                // Gallery
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.label_gallery)) },
+                                    leadingIcon = { Icon(painterResource(id = com.akslabs.circletosearch.R.drawable.ic_gallery), contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        showMoreToolsMenu = false
+                                        pickImageLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    }
+                                )
+
+                                // Camera
+                                androidx.compose.material3.DropdownMenuItem(
+                                    text = { Text(stringResource(R.string.label_camera)) },
+                                    leadingIcon = { Icon(painterResource(id = dev.davidv.translator.R.drawable.camera), contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        showMoreToolsMenu = false
+                                        CircleToSearchAccessibilityService.instance?.closeTranslateOverlay()
+                                        val cameraIntent = android.content.Intent(context, dev.davidv.translator.MainActivity::class.java)
+                                            .putExtra(dev.davidv.translator.MainActivity.EXTRA_OPEN_LIVE_CAMERA, true)
+                                            .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK or android.content.Intent.FLAG_ACTIVITY_CLEAR_TASK)
+                                        runCatching {
+                                            context.startActivity(cameraIntent)
+                                        }.onFailure {
+                                            android.widget.Toast.makeText(context, context.getString(R.string.toast_translate_unavailable), android.widget.Toast.LENGTH_SHORT).show()
+                                        }
+                                    }
+                                )
+
+                                // Translate Screen (if a11y)
+                                if (CircleToSearchAccessibilityService.instance != null) {
+                                    androidx.compose.material3.DropdownMenuItem(
+                                        text = { Text(stringResource(R.string.label_translate_screen)) },
+                                        leadingIcon = { Icon(painterResource(id = com.akslabs.circletosearch.R.drawable.translate_screen), contentDescription = null, modifier = Modifier.size(20.dp)) },
+                                        onClick = {
+                                            showMoreToolsMenu = false
+                                            translateLiveScreen()
+                                        }
                                     )
-                                }) {
-                                    translateLiveScreen()
                                 }
                             }
                         }

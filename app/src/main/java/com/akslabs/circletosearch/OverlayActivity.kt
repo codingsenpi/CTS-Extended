@@ -29,9 +29,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
 import com.akslabs.circletosearch.data.BitmapRepository
 import com.akslabs.circletosearch.ui.CircleToSearchScreen
 import com.akslabs.circletosearch.ui.theme.CircleToSearchTheme
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class OverlayActivity : ComponentActivity() {
     
@@ -68,6 +71,27 @@ class OverlayActivity : ComponentActivity() {
         window.addFlags(android.view.WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN)
         
         com.akslabs.circletosearch.AssistSessionService.registerOverlayActivity(this)
+
+        lifecycleScope.launch {
+            BitmapRepository.screenshotFlow.collect { bmp ->
+                if (bmp != null) {
+                    screenshotBitmap.value = bmp
+                }
+            }
+        }
+
+        lifecycleScope.launch {
+            delay(2000)
+            if (screenshotBitmap.value == null && !isFinishing) {
+                android.util.Log.e("CircleToSearch", "Timeout waiting for screenshot, closing OverlayActivity")
+                android.widget.Toast.makeText(
+                    this@OverlayActivity,
+                    getString(R.string.toast_accessibility_permission_needed),
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+                finish()
+            }
+        }
 
         loadScreenshot()
         updateOverride(intent)

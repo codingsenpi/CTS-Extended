@@ -20,19 +20,23 @@
 package com.akslabs.circletosearch.data
 
 import android.graphics.Bitmap
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 object BitmapRepository {
-    private var screenshot: Bitmap? = null
+    private val _screenshotFlow = MutableStateFlow<Bitmap?>(null)
+    val screenshotFlow: StateFlow<Bitmap?> = _screenshotFlow.asStateFlow()
 
     fun setScreenshot(bitmap: Bitmap?) {
-        screenshot = bitmap
+        _screenshotFlow.value = bitmap
     }
 
     fun getScreenshot(): Bitmap? {
-        return screenshot
+        return _screenshotFlow.value
     }
 
     fun clear() {
-        screenshot = null
+        _screenshotFlow.value = null
     }
 }
