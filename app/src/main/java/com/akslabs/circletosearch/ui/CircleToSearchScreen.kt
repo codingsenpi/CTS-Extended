@@ -2052,7 +2052,32 @@ fun CircleToSearchScreen(
                                 .height(48.dp)
                                 .clickable {
                                     haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                    scope.launch { scaffoldState.bottomSheetState.expand() }
+                                    if (selectedBitmap != null) {
+                                        scope.launch { scaffoldState.bottomSheetState.expand() }
+                                    } else {
+                                        val bmp = screenshot
+                                        if (bmp != null) {
+                                            val defaultW = context.resources.displayMetrics.widthPixels
+                                            val defaultH = context.resources.displayMetrics.heightPixels
+                                            val viewW = if (canvasSizePx.width > 0) canvasSizePx.width else bmp.width.takeIf { it > 0 } ?: defaultW
+                                            val viewH = if (canvasSizePx.height > 0) canvasSizePx.height else bmp.height.takeIf { it > 0 } ?: defaultH
+                                            selectionRect = Rect(0, 0, viewW, viewH)
+                                            currentPathPoints.clear()
+                                            selectedBitmap = bmp
+                                            scope.launch {
+                                                selectionAnim.snapTo(0f)
+                                                selectionAnim.animateTo(1f, tween(600))
+                                                isSearching = true
+                                            }
+                                        } else {
+                                            android.widget.Toast.makeText(
+                                                context,
+                                                context.getString(R.string.toast_accessibility_permission_needed),
+                                                android.widget.Toast.LENGTH_SHORT
+                                            ).show()
+                                            onClose()
+                                        }
+                                    }
                                 },
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surfaceContainer,
