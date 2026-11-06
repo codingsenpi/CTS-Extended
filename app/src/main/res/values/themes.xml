@@ -20,9 +20,12 @@
 
 <resources>
 
-    <style name="Theme.CircleToSearch" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.CircleToSearch" parent="android:Theme.Material.NoActionBar">
+        <item name="android:isLightTheme">false</item>
+    </style>
 
     <style name="Theme.CircleToSearch.Transparent" parent="Theme.CircleToSearch">
+        <item name="android:isLightTheme">false</item>
         <item name="android:windowBackground">@android:color/transparent</item>
         <item name="android:windowIsTranslucent">true</item>
         <item name="android:windowContentOverlay">@null</item>

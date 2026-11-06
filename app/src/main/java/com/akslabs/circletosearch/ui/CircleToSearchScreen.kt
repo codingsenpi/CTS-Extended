@@ -611,34 +611,16 @@ fun CircleToSearchScreen(
     LaunchedEffect(isDarkMode) {
         webViews.values.forEach { wv ->
             try {
-                // Update WebViewClient for dark mode
-                if (isDarkMode) {
-                    wv.webViewClient = object : android.webkit.WebViewClient() {
-                        override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            samplePageBackgroundColor(view)
-                            clearRefreshIfDone(view)
-                            val darkModeCSS = """
-                                (function() {
-                                    var style = document.createElement('style');
-                                    style.innerHTML = `
-                                        html { filter: invert(1) hue-rotate(180deg) !important; background: #000 !important; }
-                                        img, video, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
-                                    `;
-                                    document.head.appendChild(style);
-                                })()
-                            """.trimIndent()
-                            view?.evaluateJavascript(darkModeCSS, null)
-                        }
-                    }
-                } else {
-                    wv.webViewClient = object : android.webkit.WebViewClient() {
-                        override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
-                            super.onPageFinished(view, url)
-                            samplePageBackgroundColor(view)
-                            clearRefreshIfDone(view)
-                        }
-                    }
+                wv.setBackgroundColor(if (isDarkMode) android.graphics.Color.parseColor("#121212") else android.graphics.Color.WHITE)
+                if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING)) {
+                    androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(wv.settings, isDarkMode)
+                }
+                if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.FORCE_DARK)) {
+                    @Suppress("DEPRECATION")
+                    androidx.webkit.WebSettingsCompat.setForceDark(
+                        wv.settings,
+                        if (isDarkMode) androidx.webkit.WebSettingsCompat.FORCE_DARK_ON else androidx.webkit.WebSettingsCompat.FORCE_DARK_OFF
+                    )
                 }
                 wv.reload()
                 android.util.Log.d("CircleToSearch", "Dark mode changed to: $isDarkMode - Reloaded WebViews")
@@ -871,8 +853,22 @@ fun CircleToSearchScreen(
             // Caching & Performance - must be set on WebView directly
             setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
             setBackgroundColor(if (isDarkMode) android.graphics.Color.parseColor("#121212") else android.graphics.Color.WHITE)
-            if (isDarkMode && androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING)) {
-                androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, true)
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.ALGORITHMIC_DARKENING)) {
+                androidx.webkit.WebSettingsCompat.setAlgorithmicDarkeningAllowed(settings, isDarkMode)
+            }
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.FORCE_DARK)) {
+                @Suppress("DEPRECATION")
+                androidx.webkit.WebSettingsCompat.setForceDark(
+                    settings,
+                    if (isDarkMode) androidx.webkit.WebSettingsCompat.FORCE_DARK_ON else androidx.webkit.WebSettingsCompat.FORCE_DARK_OFF
+                )
+            }
+            if (androidx.webkit.WebViewFeature.isFeatureSupported(androidx.webkit.WebViewFeature.FORCE_DARK_STRATEGY)) {
+                @Suppress("DEPRECATION")
+                androidx.webkit.WebSettingsCompat.setForceDarkStrategy(
+                    settings,
+                    androidx.webkit.WebSettingsCompat.DARK_STRATEGY_PREFER_WEB_THEME_OVER_USER_AGENT_DARKENING
+                )
             }
             
             settings.apply {
@@ -914,8 +910,18 @@ fun CircleToSearchScreen(
             isVerticalScrollBarEnabled = false
             isHorizontalScrollBarEnabled = false
 
-            // Enable Third-Party Cookies
-            android.webkit.CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
+            // Enable Third-Party Cookies and set dark mode preferences
+            val cookieManager = android.webkit.CookieManager.getInstance()
+            cookieManager.setAcceptCookie(true)
+            cookieManager.setAcceptThirdPartyCookies(this, true)
+            if (isDarkMode) {
+                cookieManager.setCookie("https://www.google.com", "PREF=f6=400; domain=.google.com; path=/")
+                cookieManager.setCookie("https://lens.google.com", "PREF=f6=400; domain=.google.com; path=/")
+            } else {
+                cookieManager.setCookie("https://www.google.com", "PREF=f6=0; domain=.google.com; path=/")
+                cookieManager.setCookie("https://lens.google.com", "PREF=f6=0; domain=.google.com; path=/")
+            }
+            cookieManager.flush()
 
             // Instrument fetch/XHR so the Lens results RPC (and its status) is
             // visible even when it fails silently. Injected at page start AND
@@ -930,6 +936,10 @@ fun CircleToSearchScreen(
                             window.fetch = function(u, init) {
                                 var m = (init && init.method) || 'GET';
                                 var url = (typeof u === 'string') ? u : ((u && u.url) || '');
+                                if ($isDarkMode && typeof u === 'string' && u.indexOf('cs=0') >= 0) {
+                                    arguments[0] = u.replace('cs=0', 'cs=1');
+                                    url = arguments[0];
+                                }
                                 console.warn('NET fetch ' + m + ' ' + url.slice(0, 200));
                                 return of.apply(this, arguments).then(function(r) {
                                     console.warn('NET fetchdone ' + r.status + ' ' + m + ' ' + url.slice(0, 200));
@@ -954,7 +964,13 @@ fun CircleToSearchScreen(
                             };
                             var ox = XMLHttpRequest.prototype.open;
                             var os = XMLHttpRequest.prototype.send;
-                            XMLHttpRequest.prototype.open = function(m, u) { this.__dm = m; this.__du = u; return ox.apply(this, arguments); };
+                            XMLHttpRequest.prototype.open = function(m, u) {
+                                if ($isDarkMode && typeof u === 'string' && u.indexOf('cs=0') >= 0) {
+                                    arguments[1] = u.replace('cs=0', 'cs=1');
+                                    u = arguments[1];
+                                }
+                                this.__dm = m; this.__du = u; return ox.apply(this, arguments);
+                            };
                             XMLHttpRequest.prototype.send = function() {
                                 var s = this, m = this.__dm, u = this.__du;
                                 console.warn('NET xhr ' + m + ' ' + String(u).slice(0, 200));
@@ -981,12 +997,26 @@ fun CircleToSearchScreen(
             
             webViewClient = object : WebViewClient() {
                 
+                override fun shouldOverrideUrlLoading(view: WebView?, request: android.webkit.WebResourceRequest?): Boolean {
+                    val url = request?.url?.toString()
+                    if (isDarkMode && url != null && url.contains("cs=0") && url.contains("google.")) {
+                        val darkUrl = url.replace("cs=0", "cs=1")
+                        view?.loadUrl(darkUrl)
+                        return true
+                    }
+                    return super.shouldOverrideUrlLoading(view, request)
+                }
+
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
+                    if (isDarkMode && url != null && url.contains("cs=0") && url.contains("google.")) {
+                        val darkUrl = url.replace("cs=0", "cs=1")
+                        view?.stopLoading()
+                        view?.loadUrl(darkUrl)
+                        return
+                    }
                     if (isDarkMode && view != null) {
                         view.setBackgroundColor(android.graphics.Color.parseColor("#121212"))
-                        val preDark = "(function() { var s = document.createElement('style'); s.innerHTML = 'html, body { background-color: #121212 !important; color: #fff !important; }'; if (document.head) document.head.appendChild(s); else if (document.documentElement) document.documentElement.appendChild(s); })();"
-                        view.evaluateJavascript(preDark, null)
                     }
                     if (url != null && url.contains("google.") && view != null) {
                         android.util.Log.d("LensDiag", "NAV $url")
@@ -1078,21 +1108,6 @@ fun CircleToSearchScreen(
                                 android.util.Log.e("LensDiag", "snapshot failed", e)
                             }
                         }, 4000)
-                    }
-                    // Inject dark mode CSS if enabled
-                    if (isDarkMode) {
-                        val darkModeCSS = """
-                            (function() {
-                                var style = document.createElement('style');
-                                style.innerHTML = `
-                                    html { filter: invert(1) hue-rotate(180deg) !important; background: #000 !important; }
-                                    img, video, [style*="background-image"] { filter: invert(1) hue-rotate(180deg) !important; }
-                                `;
-                                document.head.appendChild(style);
-                            })()
-                        """.trimIndent()
-                        view?.evaluateJavascript(darkModeCSS, null)
-                        android.util.Log.d("CircleToSearch", "Dark mode CSS injected for: $url")
                     }
                 }
             }
@@ -1323,7 +1338,7 @@ fun CircleToSearchScreen(
                         searchEngines.forEach { engine ->
                             if (!preloadedUrls.containsKey(engine)) {
                                 val url = when (engine) {
-                                    SearchEngine.Google -> ImageSearchUploader.getGoogleLensUrl(hostedImageUrl!!)
+                                    SearchEngine.Google -> ImageSearchUploader.getGoogleLensUrl(hostedImageUrl!!, isDarkMode)
                                     SearchEngine.Bing -> ImageSearchUploader.getBingUrl(hostedImageUrl!!)
                                     SearchEngine.Yandex -> ImageSearchUploader.getYandexUrl(hostedImageUrl!!)
                                     SearchEngine.TinEye -> ImageSearchUploader.getTinEyeUrl(hostedImageUrl!!)

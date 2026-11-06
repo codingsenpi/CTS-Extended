@@ -201,9 +201,10 @@ object ImageSearchUploader {
 
     // --- URL Generators ---
 
-    fun getGoogleLensUrl(imageUrl: String): String {
+    fun getGoogleLensUrl(imageUrl: String, isDarkMode: Boolean = false): String {
         val encodedUrl = URLEncoder.encode(imageUrl, "UTF-8")
-        return "https://lens.google.com/uploadbyurl?url=$encodedUrl"
+        val darkParam = if (isDarkMode) "&cs=1" else ""
+        return "https://lens.google.com/uploadbyurl?url=$encodedUrl$darkParam"
     }
     
     fun getGoogleImagesUrl(imageUrl: String): String {
