@@ -192,8 +192,8 @@ import com.akslabs.circletosearch.ui.components.DonateBottomSheet
 import dev.davidv.translator.TranslatorApplication
 import dev.davidv.translator.ui.components.DetectedRegions
 import dev.davidv.translator.ui.components.ImageWordSelection
-import dev.davidv.translator.ui.components.ScanAnimationOverlay
 import dev.davidv.translator.ui.components.WordSelectionOverlay
+import com.akslabs.circletosearch.ui.components.OcrHighlightOverlay
 import android.net.Uri
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
@@ -465,7 +465,7 @@ fun CircleToSearchScreen(
     val activeEngines = remember(searchEngines, isTextSearchMode) {
         if (isTextSearchMode) searchEngines.filter { it != SearchEngine.TinEye } else searchEngines
     }
-    
+
     // Support Settings Sheet
     var showSettingsScreen by remember { mutableStateOf(false) }
 
@@ -655,13 +655,9 @@ fun CircleToSearchScreen(
     // stays visible as the backdrop under the module's scan/result overlays.
     var isTranslatorMode by remember { mutableStateOf(false) }
 
-    // Instant OCR over the screenshot: scan animation boxes while recognizing, then the
-    // recognized source words — tap a word to select and copy (original text, no translation).
-    var instantWords by remember { mutableStateOf<ImageWordSelection?>(null) }
-    var instantRegions by remember { mutableStateOf<DetectedRegions?>(null) }
-    // OCR finished with no words (plan failed / nothing recognized): stop the scan
-    // animation instead of breathing over the image forever.
-    var instantOcrDone by remember { mutableStateOf(false) }
+    // Instant OCR over the screenshot: recognized source words — tap a word to select and copy.
+    var instantWords by remember(screenshot) { mutableStateOf<ImageWordSelection?>(null) }
+    var instantRegions by remember(screenshot) { mutableStateOf<DetectedRegions?>(null) }
     // A word selection in the instant-OCR overlay hides the bottom bar; tapping outside the
     // text clears the selection and the bar comes back.
     var wordSelected by remember { mutableStateOf(false) }
@@ -835,11 +831,20 @@ fun CircleToSearchScreen(
     LaunchedEffect(screenshot) {
         instantWords = null
         instantRegions = null
-        instantOcrDone = false
         wordSelected = false
         val bmp = screenshot ?: return@LaunchedEffect
         instantWords = runInstantScreenshotOcr(context, bmp) { instantRegions = it }
-        instantOcrDone = true
+    }
+
+    // Active detected text regions: detected boxes during scan, or recognized word rects when ready
+    val activeRegions = remember(instantRegions, instantWords) {
+        instantRegions ?: instantWords?.let { words ->
+            DetectedRegions(
+                imageWidth = words.imageWidth,
+                imageHeight = words.imageHeight,
+                boxes = words.sourceWords.map { it.bounds }
+            )
+        }
     }
 
     // The word overlay unmounts in these modes (dropping its selection) - drop ours too so
@@ -1054,6 +1059,10 @@ fun CircleToSearchScreen(
                                 if (otherEngine != selectedEngine && !initializedEngines.contains(otherEngine)) {
                                     delay(400)
                                     initializedEngines.add(otherEngine)
+                                    val otherUrl = preloadedUrls[otherEngine]
+                                    if (otherUrl != null && webViews.containsKey(otherEngine)) {
+                                        webViews[otherEngine]?.loadUrl(otherUrl)
+                                    }
                                 }
                             }
                         }
@@ -1309,7 +1318,7 @@ fun CircleToSearchScreen(
 
                 // Tabs - Polished UI
                 ScrollableTabRow(
-                    selectedTabIndex = activeEngines.indexOf(selectedEngine),
+                    selectedTabIndex = activeEngines.indexOf(selectedEngine).coerceAtLeast(0),
                     edgePadding = 16.dp,
                     containerColor = Color.Transparent,
                     contentColor = if (isDarkMode) Color.White else MaterialTheme.colorScheme.onSurface,
@@ -1324,7 +1333,12 @@ fun CircleToSearchScreen(
 
                         Tab(
                             selected = selected,
-                            onClick = { selectedEngine = engine },
+                            onClick = {
+                                selectedEngine = engine
+                                if (!initializedEngines.contains(engine)) {
+                                    initializedEngines.add(engine)
+                                }
+                            },
                             modifier = Modifier.graphicsLayer { 
                                 scaleX = scale
                                 scaleY = scale
@@ -1365,30 +1379,23 @@ fun CircleToSearchScreen(
                     }
                 }
 
-                // Reset everything when bitmap changes (new area selected)
+                // Reset search state when bitmap changes (new area selected)
                 LaunchedEffect(selectedBitmap) {
                     hostedImageUrl = null
                     refreshingEngine = null
                     searchUrl = null
                     pageBackgroundColor = if (isDarkMode) Color(0xFF161616) else Color.White
-                    refreshingEngine = null
-                    searchUrl = null
                     preloadedUrls.clear()
                     initializedEngines.clear() // Reset smart loading
-                    // Do NOT destroy webviews here to keep them cached if possible? 
-                    // PROBABLY safer to destroy to avoid stale state from previous searches.
+                    // Cancel in-flight network requests on existing WebViews, but keep WebViews and HTTP cache warm
                     webViews.values.forEach { 
                         it.stopLoading()
-                        it.clearHistory()
-                        it.clearCache(true)
-                        it.loadUrl("about:blank")
-                        it.destroy() 
                     }
-                    webViews.clear()
                 }
 
                 LaunchedEffect(selectedBitmap, hostedImageUrl) {
                     if (selectedBitmap != null) {
+                        isTextSearchMode = false
                         isLoading = true
                         
                         val effectiveLensOnly = searchModeOverride ?: isGoogleLensOnly
@@ -1825,6 +1832,17 @@ fun CircleToSearchScreen(
                         }
                 ) {
                     if (screenshot != null && !isEntityExtractMode) {
+                        // 1. Text scan animation and highlight overlay
+                        if (selectionRect == null) {
+                            OcrHighlightOverlay(
+                                regions = activeRegions,
+                                imageWidth = screenshot.width,
+                                imageHeight = screenshot.height,
+                                modifier = Modifier.fillMaxSize(),
+                            )
+                        }
+
+                        // 2. Interactive Word Selection Layer (Touch gestures, selection pins, action bar)
                         val words = instantWords
                         if (words != null) {
                             WordSelectionOverlay(
@@ -1846,13 +1864,6 @@ fun CircleToSearchScreen(
                                 },
                                 clearSelectionSignal = wordSelectionClearSignal,
                             )
-                        } else if (!instantOcrDone) {
-                            instantRegions?.let { regions ->
-                                ScanAnimationOverlay(
-                                    regions = regions,
-                                    modifier = Modifier.fillMaxSize(),
-                                )
-                            }
                         }
                     }
                 }
@@ -2840,7 +2851,9 @@ fun CircleToSearchScreen(
         if (showSettingsScreen) {
             SettingsScreen(
                 uiPreferences = uiPreferences,
-                onDismissRequest = { showSettingsScreen = false }
+                onDismissRequest = {
+                    showSettingsScreen = false
+                }
             )
         }
     }
