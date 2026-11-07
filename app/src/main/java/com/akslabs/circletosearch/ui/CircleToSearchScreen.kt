@@ -133,6 +133,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -510,6 +511,7 @@ fun CircleToSearchScreen(
     var pageBackgroundColor by remember(isDarkMode) { mutableStateOf(if (isDarkMode) Color(0xFF161616) else Color.White) }
     var refreshingEngine by remember { mutableStateOf<SearchEngine?>(null) }
     var isLoading by remember { mutableStateOf(false) }
+    val loadedEngines = remember { mutableStateMapOf<SearchEngine, Boolean>() }
     
     // Desktop Mode - Per Tab
     // We use a set to track which engines are in desktop mode
@@ -1020,6 +1022,9 @@ fun CircleToSearchScreen(
 
                 override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
                     super.onPageStarted(view, url, favicon)
+                    if (url != null && !url.startsWith("about:")) {
+                        loadedEngines[engine] = false
+                    }
                     if (isDarkMode && url != null && url.contains("cs=0") && url.contains("google.")) {
                         val darkUrl = url.replace("cs=0", "cs=1")
                         view?.stopLoading()
@@ -1035,6 +1040,17 @@ fun CircleToSearchScreen(
                     }
                 }
                 
+                override fun onReceivedError(
+                    view: WebView?,
+                    request: android.webkit.WebResourceRequest?,
+                    error: android.webkit.WebResourceError?
+                ) {
+                    super.onReceivedError(view, request, error)
+                    if (request?.isForMainFrame == true) {
+                        loadedEngines[engine] = true
+                    }
+                }
+
                 override fun onReceivedHttpError(
                     view: WebView?,
                     request: android.webkit.WebResourceRequest?,
@@ -1052,6 +1068,7 @@ fun CircleToSearchScreen(
                     super.onPageFinished(view, url)
                     samplePageBackgroundColor(view)
                     clearRefreshIfDone(view)
+                    loadedEngines[engine] = true
                     // When the active engine finishes loading, start preloading remaining engines in background
                     if (engine == selectedEngine) {
                         scope.launch {
@@ -1138,6 +1155,13 @@ fun CircleToSearchScreen(
                 }
             }
             webChromeClient = object : android.webkit.WebChromeClient() {
+                override fun onProgressChanged(view: WebView?, newProgress: Int) {
+                    super.onProgressChanged(view, newProgress)
+                    if (newProgress >= 70) {
+                        loadedEngines[engine] = true
+                    }
+                }
+
                 override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
                     val msg = consoleMessage?.message() ?: return super.onConsoleMessage(consoleMessage)
                     val isNet = msg.contains("NET ") || msg.contains("NETBODY")
@@ -1181,6 +1205,7 @@ fun CircleToSearchScreen(
         pageBackgroundColor = if (isDarkMode) Color(0xFF161616) else Color.White
         preloadedUrls.clear()
         initializedEngines.clear()
+        loadedEngines.clear()
 
         // Stop in-flight loading on existing WebViews
         webViews.values.forEach {
@@ -1387,6 +1412,7 @@ fun CircleToSearchScreen(
                     pageBackgroundColor = if (isDarkMode) Color(0xFF161616) else Color.White
                     preloadedUrls.clear()
                     initializedEngines.clear() // Reset smart loading
+                    loadedEngines.clear()
                     // Cancel in-flight network requests on existing WebViews, but keep WebViews and HTTP cache warm
                     webViews.values.forEach { 
                         it.stopLoading()
@@ -1488,42 +1514,26 @@ fun CircleToSearchScreen(
                     }
                 }
 
-                // Memory Optimization: REMOVED Aggressive Cleanup
-                // User Requirement: "dont refresh tabs when user switch tabs keep them in background"
-                // We keep them alive.
-                /* 
-                LaunchedEffect(selectedEngine) {
-                     // ... (Cleanup logic removed)
+                // Safety fallback: if active engine page takes more than 5s without reporting completion, release loader
+                LaunchedEffect(selectedEngine, preloadedUrls[selectedEngine], loadedEngines[selectedEngine]) {
+                    if (loadedEngines[selectedEngine] != true && preloadedUrls.containsKey(selectedEngine)) {
+                        delay(5000)
+                        loadedEngines[selectedEngine] = true
+                    }
                 }
-                */
 
                 PullToRefreshBox(
                     isRefreshing = refreshingEngine != null,
                     onRefresh = {
                         val wv = webViews[selectedEngine]
                         if (wv != null) {
+                            loadedEngines[selectedEngine] = false
                             refreshingEngine = selectedEngine
                             wv.reload()
                         }
                     },
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    // Show loading only if the SELECTED engine isn't ready or just starting
-                    if (isLoading || (preloadedUrls.containsKey(selectedEngine) && !webViews.containsKey(selectedEngine))) {
-                         // We delay showing the loader slightly to avoid flicker if WebView attaches instantly
-                        var showLoader by remember { mutableStateOf(false) }
-                        LaunchedEffect(Unit) {
-                            kotlinx.coroutines.delay(100)
-                            showLoader = true
-                        }
-                        
-                        if (showLoader || isLoading) {
-                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                ContainedLoadingIndicatorSample()
-                             }
-                        }
-                    }
-
                     // Dynamic Settings Update (User Agent etc) - Now handled at top level
                     // Cleanup on Dispose
                     DisposableEffect(Unit) {
@@ -1580,6 +1590,29 @@ fun CircleToSearchScreen(
                                         }
                                 )
                              }
+                        }
+                    }
+
+                    // Seamless Loading Overlay: covers both image upload and web page rendering
+                    val isCurrentEngineReady = loadedEngines[selectedEngine] == true
+                    val isRefreshing = refreshingEngine != null
+                    val showPageLoader = isSearching && !isRefreshing && (isLoading || !isCurrentEngineReady)
+
+                    androidx.compose.animation.AnimatedVisibility(
+                        visible = showPageLoader,
+                        enter = fadeIn(animationSpec = tween(150)),
+                        exit = fadeOut(animationSpec = tween(250)),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(10f)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .background(sheetBgColor),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            ContainedLoadingIndicatorSample()
                         }
                     }
                 }

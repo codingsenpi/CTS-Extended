@@ -22,3 +22,4 @@ C:\Users\ashin\AndroidStudioProjects\CircleToSearch\logs.md
 *.keystore
 *.jks
 /app/release/
+install.sh
