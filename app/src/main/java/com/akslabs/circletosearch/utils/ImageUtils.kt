@@ -23,18 +23,31 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Rect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.FileOutputStream
 
 object ImageUtils {
-    private const val SCREENSHOT_FILENAME = "screenshot.png"
+    private const val SCREENSHOT_FILENAME = "screenshot.jpg"
 
     fun saveBitmap(context: Context, bitmap: Bitmap, fileName: String = SCREENSHOT_FILENAME): String {
         val file = File(context.cacheDir, fileName)
         FileOutputStream(file).use { out ->
-            bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+            val isPng = fileName.endsWith(".png", ignoreCase = true)
+            val format = if (isPng) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG
+            val quality = if (isPng) 100 else 90
+            bitmap.compress(format, quality, out)
         }
         return file.absolutePath
+    }
+
+    suspend fun saveBitmapAsync(
+        context: Context,
+        bitmap: Bitmap,
+        fileName: String = SCREENSHOT_FILENAME
+    ): String = withContext(Dispatchers.IO) {
+        saveBitmap(context, bitmap, fileName)
     }
 
     fun loadBitmap(path: String): Bitmap? {

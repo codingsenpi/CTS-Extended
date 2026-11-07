@@ -1041,6 +1041,17 @@ fun CircleToSearchScreen(
                     super.onPageFinished(view, url)
                     samplePageBackgroundColor(view)
                     clearRefreshIfDone(view)
+                    // When the active engine finishes loading, start preloading remaining engines in background
+                    if (engine == selectedEngine) {
+                        scope.launch {
+                            searchEngines.forEach { otherEngine ->
+                                if (otherEngine != selectedEngine && !initializedEngines.contains(otherEngine)) {
+                                    delay(400)
+                                    initializedEngines.add(otherEngine)
+                                }
+                            }
+                        }
+                    }
                     // Lens loads its result tabs via async RPCs after page finish.
                     // Snapshot the network + DOM state so silent failures are visible.
                     if (url != null && url.contains("google.") && view != null) {
@@ -1297,8 +1308,8 @@ fun CircleToSearchScreen(
                         // Use the reactive state (not a direct pref read) so we always
                         // get the value that was last committed, even from another activity.
                         if (effectiveLensOnly) {
-                            // Save to cache and launch Lens
-                            val path = ImageUtils.saveBitmap(context, selectedBitmap!!)
+                            // Save to cache asynchronously as JPEG on Dispatchers.IO and launch Lens
+                            val path = ImageUtils.saveBitmapAsync(context, selectedBitmap!!, "screenshot.jpg")
                             val uri = android.net.Uri.fromFile(java.io.File(path))
                             
                             val result = searchWithGoogleLens(uri, context)
@@ -1354,21 +1365,20 @@ fun CircleToSearchScreen(
                         }
                         
                         // 4. SMART LOADING SEQUENCE
-                        // First, ensure selected engine is initialized
+                        // Prioritize active engine: initialize only the visible tab first
                         if (!initializedEngines.contains(selectedEngine)) {
                             initializedEngines.add(selectedEngine)
                         }
                         
                         isLoading = false
                         
-                        // Then, load others sequentially
+                        // Safety fallback: if onPageFinished does not fire within 2.5s, preload remaining engines in background
                         scope.launch {
+                            delay(2500)
                             searchEngines.forEach { engine ->
-                                if (engine != selectedEngine) {
-                                    delay(300) // Reduced from 800ms for faster loading
-                                    if (!initializedEngines.contains(engine)) {
-                                        initializedEngines.add(engine)
-                                    }
+                                if (engine != selectedEngine && !initializedEngines.contains(engine)) {
+                                    delay(400)
+                                    initializedEngines.add(engine)
                                 }
                             }
                         }

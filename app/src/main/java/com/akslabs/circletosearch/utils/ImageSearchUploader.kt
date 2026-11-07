@@ -61,9 +61,9 @@ object ImageSearchUploader {
     }
 
     private fun compressForUpload(bitmap: Bitmap): ByteArray {
-        val resized = ImageUtils.resizeBitmap(bitmap, 1280)
+        val resized = ImageUtils.resizeBitmap(bitmap, 1024)
         val outputStream = ByteArrayOutputStream()
-        resized.compress(Bitmap.CompressFormat.JPEG, 90, outputStream)
+        resized.compress(Bitmap.CompressFormat.JPEG, 78, outputStream)
         return outputStream.toByteArray()
     }
 
