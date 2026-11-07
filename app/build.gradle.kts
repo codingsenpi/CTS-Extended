@@ -45,8 +45,8 @@ android {
         applicationId = "com.codingsenpi.ctsextended"
         minSdk = 29
         targetSdk = 36
-        versionCode = 8
-        versionName = "0.6"
+        versionCode = 9
+        versionName = "0.7"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         

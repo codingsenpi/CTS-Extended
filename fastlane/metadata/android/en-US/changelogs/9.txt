@@ -1,0 +1,6 @@
+✨ Redesigned homescreen and navigation
+✨ OCR text detection scan animation and persistent highlights
+✨ In-app text search from selection menu with smart engine tab filtering
+🎨 Native WebView dark mode
+⚡ Faster image compression, async caching, and seamless search result loading
+🐛 Bug fixes & UI polish
