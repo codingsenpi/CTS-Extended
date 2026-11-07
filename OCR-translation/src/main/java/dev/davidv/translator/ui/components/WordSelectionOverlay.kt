@@ -91,6 +91,7 @@ private fun copyToClipboard(
 private const val MENU_COPY = 1
 private const val MENU_SHARE = 2
 private const val MENU_SEARCH = 3
+private const val MENU_SEARCH_EXTERNAL = 4
 
 /**
  * A floating text-selection action bar (Copy / Share / Web search) over the image, mirroring the
@@ -101,6 +102,7 @@ private class SelectionActionModeCallback(
   private val context: Context,
   private val textProvider: () -> String,
   private val rectProvider: () -> android.graphics.Rect,
+  private val onSearchText: ((String) -> Unit)? = null,
   private val onFinished: () -> Unit,
 ) : ActionMode.Callback2() {
   override fun onCreateActionMode(
@@ -109,7 +111,12 @@ private class SelectionActionModeCallback(
   ): Boolean {
     menu.add(0, MENU_COPY, 0, android.R.string.copy)
     menu.add(0, MENU_SHARE, 1, "Share")
-    menu.add(0, MENU_SEARCH, 2, "Web search")
+    if (onSearchText != null) {
+      menu.add(0, MENU_SEARCH, 2, "Search")
+      menu.add(0, MENU_SEARCH_EXTERNAL, 3, "In Browser")
+    } else {
+      menu.add(0, MENU_SEARCH_EXTERNAL, 2, "Web search")
+    }
     return true
   }
 
@@ -134,6 +141,11 @@ private class SelectionActionModeCallback(
         context.startActivity(Intent.createChooser(intent, null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
       }
       MENU_SEARCH -> {
+        if (text.isNotBlank()) {
+          onSearchText?.invoke(text)
+        }
+      }
+      MENU_SEARCH_EXTERNAL -> {
         val intent =
           Intent(Intent.ACTION_WEB_SEARCH).apply {
             putExtra(SearchManager.QUERY, text)
@@ -181,6 +193,7 @@ fun WordSelectionOverlay(
   scale: Float = 1f,
   modifier: Modifier = Modifier,
   onSelectionChanged: (Boolean) -> Unit = {},
+  onSearchText: ((String) -> Unit)? = null,
   clearSelectionSignal: Int = 0,
 ) {
   val context = LocalContext.current
@@ -201,6 +214,7 @@ fun WordSelectionOverlay(
   // the container's zoom/pan transform, which the action bar and magnifier need.
   var layoutCoords by remember { mutableStateOf<LayoutCoordinates?>(null) }
   val scaleState = rememberUpdatedState(scale)
+  val onSearchTextState = rememberUpdatedState(onSearchText)
 
   val hasSelection = selStart != null && selEnd != null
   // Tell the host when a selection starts or is cleared — e.g. Circle to Search hides its
@@ -239,6 +253,7 @@ fun WordSelectionOverlay(
               context = context,
               textProvider = { selectedText.value },
               rectProvider = { rectState.value },
+              onSearchText = { query -> onSearchTextState.value?.invoke(query) },
               onFinished = { actionMode = null },
             ),
             ActionMode.TYPE_FLOATING,

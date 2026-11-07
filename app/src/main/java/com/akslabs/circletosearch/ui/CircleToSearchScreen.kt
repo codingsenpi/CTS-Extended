@@ -461,6 +461,10 @@ fun CircleToSearchScreen(
         }
     }
     val searchEngines = preferredOrder
+    var isTextSearchMode by remember { mutableStateOf(false) }
+    val activeEngines = remember(searchEngines, isTextSearchMode) {
+        if (isTextSearchMode) searchEngines.filter { it != SearchEngine.TinEye } else searchEngines
+    }
     
     // Support Settings Sheet
     var showSettingsScreen by remember { mutableStateOf(false) }
@@ -689,6 +693,7 @@ fun CircleToSearchScreen(
         }
 
         // Clear previous state if starting new draw
+        isTextSearchMode = false
         currentPathPoints.clear()
         currentPathPoints.add(offset)
         selectionRect = null
@@ -783,6 +788,7 @@ fun CircleToSearchScreen(
             selectionRect = null
             selectedBitmap = null
             isSearching = false
+            isTextSearchMode = false
             currentPathPoints.clear()
             selectionAnim.snapTo(0f)
             // The canvas image changed: drop entities extracted for the previous image and
@@ -1044,7 +1050,7 @@ fun CircleToSearchScreen(
                     // When the active engine finishes loading, start preloading remaining engines in background
                     if (engine == selectedEngine) {
                         scope.launch {
-                            searchEngines.forEach { otherEngine ->
+                            activeEngines.forEach { otherEngine ->
                                 if (otherEngine != selectedEngine && !initializedEngines.contains(otherEngine)) {
                                     delay(400)
                                     initializedEngines.add(otherEngine)
@@ -1151,6 +1157,89 @@ fun CircleToSearchScreen(
         }
     }
 
+    fun executeTextSearch(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+
+        isTextSearchMode = true
+
+        // 1. Clear any active bitmap/crop search state
+        selectedBitmap = null
+        selectionRect = null
+        hostedImageUrl = null
+        refreshingEngine = null
+        searchUrl = null
+        pageBackgroundColor = if (isDarkMode) Color(0xFF161616) else Color.White
+        preloadedUrls.clear()
+        initializedEngines.clear()
+
+        // Stop in-flight loading on existing WebViews
+        webViews.values.forEach {
+            it.stopLoading()
+        }
+
+        // 2. Ensure selected engine is text-capable (exclude TinEye)
+        val textEngines = searchEngines.filter { it != SearchEngine.TinEye }
+        if (selectedEngine == SearchEngine.TinEye || !textEngines.contains(selectedEngine)) {
+            selectedEngine = textEngines.firstOrNull() ?: SearchEngine.Google
+        }
+
+        // 3. Generate text search URLs for all text engines
+        val encoded = try {
+            java.net.URLEncoder.encode(trimmed, "UTF-8")
+        } catch (_: Exception) {
+            android.net.Uri.encode(trimmed)
+        }
+        val googleUrl = if (isDarkMode) {
+            "https://www.google.com/search?q=$encoded&cs=1"
+        } else {
+            "https://www.google.com/search?q=$encoded"
+        }
+
+        textEngines.forEach { engine ->
+            val url = when (engine) {
+                SearchEngine.Google -> googleUrl
+                SearchEngine.Bing -> "https://www.bing.com/search?q=$encoded"
+                SearchEngine.Yandex -> "https://yandex.com/search/?text=$encoded"
+                else -> googleUrl
+            }
+            preloadedUrls[engine] = url
+        }
+
+        // 4. Set current searchUrl and initialize active engine
+        val activeUrl = preloadedUrls[selectedEngine]
+        searchUrl = activeUrl
+        if (!initializedEngines.contains(selectedEngine)) {
+            initializedEngines.add(selectedEngine)
+        }
+        if (activeUrl != null && webViews.containsKey(selectedEngine)) {
+            webViews[selectedEngine]?.loadUrl(activeUrl)
+        }
+
+        isLoading = false
+        isSearching = true
+
+        // 5. Expand bottom sheet to show results
+        scope.launch {
+            scaffoldState.bottomSheetState.expand()
+        }
+
+        // 6. Background preload fallback for remaining text engines
+        scope.launch {
+            delay(2500)
+            textEngines.forEach { engine ->
+                if (engine != selectedEngine && !initializedEngines.contains(engine)) {
+                    delay(400)
+                    initializedEngines.add(engine)
+                    val bgUrl = preloadedUrls[engine]
+                    if (bgUrl != null && webViews.containsKey(engine)) {
+                        webViews[engine]?.loadUrl(bgUrl)
+                    }
+                }
+            }
+        }
+    }
+
     // Back Handler Logic
     BackHandler(enabled = true) {
         if (isTranslatorMode) {
@@ -1220,14 +1309,14 @@ fun CircleToSearchScreen(
 
                 // Tabs - Polished UI
                 ScrollableTabRow(
-                    selectedTabIndex = searchEngines.indexOf(selectedEngine),
+                    selectedTabIndex = activeEngines.indexOf(selectedEngine),
                     edgePadding = 16.dp,
                     containerColor = Color.Transparent,
                     contentColor = if (isDarkMode) Color.White else MaterialTheme.colorScheme.onSurface,
                     divider = {},
                     indicator = {}
                 ) {
-                    searchEngines.forEach { engine ->
+                    activeEngines.forEach { engine ->
                         val selected = selectedEngine == engine
                         val transition = androidx.compose.animation.core.updateTransition(targetState = selected, label = "TabSelect")
                         val scale by transition.animateFloat(label = "Scale") { if (it) 1.05f else 1f }
@@ -1444,7 +1533,7 @@ fun CircleToSearchScreen(
                     }
 
                     // Render WebViews
-                    searchEngines.forEach { engine ->
+                    activeEngines.forEach { engine ->
                          // Logic: Render if it's in the initialized set (Smart Loading)
                          // This ensures we don't load everything at once, but once loaded, we keep it.
                          if (initializedEngines.contains(engine) && preloadedUrls.containsKey(engine)) {
@@ -1751,6 +1840,9 @@ fun CircleToSearchScreen(
                                         selectionRect = null
                                         selectedBitmap = null
                                     }
+                                },
+                                onSearchText = { query ->
+                                    executeTextSearch(query)
                                 },
                                 clearSelectionSignal = wordSelectionClearSignal,
                             )
