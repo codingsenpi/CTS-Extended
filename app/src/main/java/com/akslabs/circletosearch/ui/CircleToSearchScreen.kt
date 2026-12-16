@@ -506,7 +506,7 @@ fun CircleToSearchScreen(
     // Search State
     var selectedEngine by remember(searchEngines) { mutableStateOf<SearchEngine>(searchEngines.first()) }
     var searchUrl by remember { mutableStateOf<String?>(null) }
-    var hostedImageUrl by remember { mutableStateOf<String?>(null) }
+    var encodedUploadImage by remember { mutableStateOf<com.akslabs.circletosearch.utils.EncodedImage?>(null) }
     var isDarkMode by remember { mutableStateOf(uiPreferences.isDarkMode()) }
     var pageBackgroundColor by remember(isDarkMode) { mutableStateOf(if (isDarkMode) Color(0xFF161616) else Color.White) }
     var refreshingEngine by remember { mutableStateOf<SearchEngine?>(null) }
@@ -1058,7 +1058,7 @@ fun CircleToSearchScreen(
                 ) {
                     val host = request?.url?.host ?: ""
                     if (response != null && response.statusCode in 400..599 &&
-                        (host.contains("google") || host.contains("imgdb") || host.contains("catbox"))
+                        host.contains("google")
                     ) {
                         android.util.Log.e("LensDiag", "HTTP ${response.statusCode} ${response.reasonPhrase} ${request?.url}")
                     }
@@ -1068,6 +1068,21 @@ fun CircleToSearchScreen(
                     super.onPageFinished(view, url)
                     samplePageBackgroundColor(view)
                     clearRefreshIfDone(view)
+
+                    val isDirectUploadOrigin = view?.tag == "direct-upload" && (
+                        url == "https://lens.google.com/" ||
+                            url == "https://www.bing.com/" ||
+                            url == "https://yandex.com/" ||
+                            url == "https://tineye.com/"
+                        )
+                    if (isDirectUploadOrigin) {
+                        // Upload form HTML just loaded; wait for the form/fetch navigation to results.
+                        return
+                    }
+                    if (view?.tag == "direct-upload") {
+                        view.tag = null
+                        view.clearHistory()
+                    }
                     loadedEngines[engine] = true
                     // When the active engine finishes loading, start preloading remaining engines in background
                     if (engine == selectedEngine) {
@@ -1077,8 +1092,22 @@ fun CircleToSearchScreen(
                                     delay(400)
                                     initializedEngines.add(otherEngine)
                                     val otherUrl = preloadedUrls[otherEngine]
-                                    if (otherUrl != null && webViews.containsKey(otherEngine)) {
-                                        webViews[otherEngine]?.loadUrl(otherUrl)
+                                    val otherWv = webViews[otherEngine]
+                                    if (otherUrl != null && otherWv != null) {
+                                        if (otherUrl.startsWith("direct-upload:")) {
+                                            encodedUploadImage?.let { img ->
+                                                otherWv.tag = "direct-upload"
+                                                val (base, html) = ImageSearchUploader.uploadPage(
+                                                    engine = otherEngine,
+                                                    image = img,
+                                                    language = java.util.Locale.getDefault().language,
+                                                )
+                                                otherWv.loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
+                                            }
+                                        } else {
+                                            otherWv.tag = null
+                                            otherWv.loadUrl(otherUrl)
+                                        }
                                     }
                                 }
                             }
@@ -1157,13 +1186,17 @@ fun CircleToSearchScreen(
             webChromeClient = object : android.webkit.WebChromeClient() {
                 override fun onProgressChanged(view: WebView?, newProgress: Int) {
                     super.onProgressChanged(view, newProgress)
-                    if (newProgress >= 70) {
+                    if (newProgress >= 70 && view?.tag != "direct-upload") {
                         loadedEngines[engine] = true
                     }
                 }
 
                 override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
                     val msg = consoleMessage?.message() ?: return super.onConsoleMessage(consoleMessage)
+                    if (msg.contains("DIRECT[")) {
+                        android.util.Log.d("DirectUpload", msg)
+                        loadedEngines[engine] = true
+                    }
                     val isNet = msg.contains("NET ") || msg.contains("NETBODY")
                     val isGoogleSrc = consoleMessage.sourceId()?.contains("google") == true
                     when {
@@ -1199,7 +1232,7 @@ fun CircleToSearchScreen(
         // 1. Clear any active bitmap/crop search state
         selectedBitmap = null
         selectionRect = null
-        hostedImageUrl = null
+        encodedUploadImage = null
         refreshingEngine = null
         searchUrl = null
         pageBackgroundColor = if (isDarkMode) Color(0xFF161616) else Color.White
@@ -1247,7 +1280,10 @@ fun CircleToSearchScreen(
             initializedEngines.add(selectedEngine)
         }
         if (activeUrl != null && webViews.containsKey(selectedEngine)) {
-            webViews[selectedEngine]?.loadUrl(activeUrl)
+            webViews[selectedEngine]?.let { wv ->
+                wv.tag = null
+                wv.loadUrl(activeUrl)
+            }
         }
 
         isLoading = false
@@ -1406,7 +1442,7 @@ fun CircleToSearchScreen(
 
                 // Reset search state when bitmap changes (new area selected)
                 LaunchedEffect(selectedBitmap) {
-                    hostedImageUrl = null
+                    encodedUploadImage = null
                     refreshingEngine = null
                     searchUrl = null
                     pageBackgroundColor = if (isDarkMode) Color(0xFF161616) else Color.White
@@ -1419,7 +1455,7 @@ fun CircleToSearchScreen(
                     }
                 }
 
-                LaunchedEffect(selectedBitmap, hostedImageUrl) {
+                LaunchedEffect(selectedBitmap) {
                     if (selectedBitmap != null) {
                         isTextSearchMode = false
                         isLoading = true
@@ -1456,37 +1492,25 @@ fun CircleToSearchScreen(
                         // 2. Multi-Search Mode (Expanded UI)
                         scope.launch { scaffoldState.bottomSheetState.expand() }
 
-                        // 3. Upload to host if needed (Multi-Search Mode)
-                        if (hostedImageUrl == null) {
-                            val url = ImageSearchUploader.uploadToImageHost(selectedBitmap!!)
-                            if (url != null) {
-                                hostedImageUrl = url
-                            } else {
-                                isLoading = false
-                                return@LaunchedEffect
-                            }
+                        // 3. Encode bitmap once on background thread for same-origin direct upload
+                        val encoded = withContext(Dispatchers.IO) {
+                            ImageSearchUploader.encode(selectedBitmap!!)
                         }
+                        encodedUploadImage = encoded
 
-                        // 2. Generate URLs for ALL engines (lightweight string op)
+                        // 4. Generate direct-upload markers for ALL engines
                         searchEngines.forEach { engine ->
                             if (!preloadedUrls.containsKey(engine)) {
-                                val url = when (engine) {
-                                    SearchEngine.Google -> ImageSearchUploader.getGoogleLensUrl(hostedImageUrl!!, isDarkMode)
-                                    SearchEngine.Bing -> ImageSearchUploader.getBingUrl(hostedImageUrl!!)
-                                    SearchEngine.Yandex -> ImageSearchUploader.getYandexUrl(hostedImageUrl!!)
-                                    SearchEngine.TinEye -> ImageSearchUploader.getTinEyeUrl(hostedImageUrl!!)
-                                    else -> null
-                                }
-                                if (url != null) preloadedUrls[engine] = url
+                                preloadedUrls[engine] = "direct-upload:${engine.name}"
                             }
                         }
 
-                        // 3. Set initial URL
+                        // 5. Set initial URL
                         if (preloadedUrls.containsKey(selectedEngine)) {
                              searchUrl = preloadedUrls[selectedEngine]
                         }
                         
-                        // 4. SMART LOADING SEQUENCE
+                        // 6. SMART LOADING SEQUENCE
                         // Prioritize active engine: initialize only the visible tab first
                         if (!initializedEngines.contains(selectedEngine)) {
                             initializedEngines.add(selectedEngine)
@@ -1560,25 +1584,37 @@ fun CircleToSearchScreen(
                              androidx.compose.runtime.key(engine) {
                                 AndroidView(
                                     factory = { ctx ->
-                                        if (webViews.containsKey(engine)) {
-                                            // Should not happen with key(), but safety check
+                                        val webView = if (webViews.containsKey(engine)) {
                                             val v = webViews[engine]!!
                                             (v.parent as? ViewGroup)?.removeView(v)
                                             v
                                         } else {
-                                            val webView = createWebView(ctx, engine)
-                                            // Apply current settings
-                                             if (isDesktop(engine)) {
-                                                 webView.settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
-                                             }
-                                            
-                                            webViews[engine] = webView
-                                            webView.loadUrl(url)
-                                            webView
+                                            createWebView(ctx, engine).also { wv ->
+                                                if (isDesktop(engine)) {
+                                                    wv.settings.userAgentString = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+                                                }
+                                                webViews[engine] = wv
+                                            }
                                         }
+                                        if (url.startsWith("direct-upload:")) {
+                                            encodedUploadImage?.let { img ->
+                                                webView.tag = "direct-upload"
+                                                val (base, html) = ImageSearchUploader.uploadPage(
+                                                    engine = engine,
+                                                    image = img,
+                                                    language = java.util.Locale.getDefault().language,
+                                                )
+                                                webView.loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
+                                            }
+                                        } else {
+                                            webView.tag = null
+                                            webView.loadUrl(url)
+                                        }
+                                        webView
                                     },
                                     update = { webView ->
-                                        if (webView.url != url && url != webView.originalUrl) {
+                                        if (!url.startsWith("direct-upload:") && webView.url != url && url != webView.originalUrl) {
+                                            webView.tag = null
                                             webView.loadUrl(url)
                                         }
                                     },
@@ -1600,7 +1636,7 @@ fun CircleToSearchScreen(
 
                     androidx.compose.animation.AnimatedVisibility(
                         visible = showPageLoader,
-                        enter = fadeIn(animationSpec = tween(150)),
+                        enter = androidx.compose.animation.EnterTransition.None,
                         exit = fadeOut(animationSpec = tween(250)),
                         modifier = Modifier
                             .fillMaxSize()
