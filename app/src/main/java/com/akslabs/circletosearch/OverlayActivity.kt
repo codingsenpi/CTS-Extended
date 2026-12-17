@@ -53,15 +53,14 @@ class OverlayActivity : ComponentActivity() {
             android.webkit.WebView.setWebContentsDebuggingEnabled(true)
         }
 
-        // Fresh cookie jar each session (Incognito-equivalent): Google cookies
-        // accumulated across challenged/failed sessions may be trust-flagged,
-        // which breaks Lens ("image not associated with your account") while a
-        // clean Incognito profile loads the same URL fine.
+        // Fresh Google/Lens cookie jar each session: Google cookies accumulated
+        // across challenged/failed sessions may be trust-flagged, which breaks
+        // Lens ("image not associated with your account"). We expire only Google
+        // domains so cookies for other engines (e.g. TinEye clearance cookies)
+        // are preserved across sessions.
         try {
-            val cm = android.webkit.CookieManager.getInstance()
-            cm.removeAllCookies { cm.flush() }
-            cm.flush()
-            android.util.Log.d("LensDiag", "COOKIES_CLEARED")
+            clearGoogleCookies(android.webkit.CookieManager.getInstance())
+            android.util.Log.d("LensDiag", "GOOGLE_COOKIES_CLEARED")
         } catch (e: Exception) {
             android.util.Log.e("LensDiag", "cookie clear failed: $e")
         }
@@ -157,6 +156,25 @@ class OverlayActivity : ComponentActivity() {
         }
     }
     
+    private fun clearGoogleCookies(cm: android.webkit.CookieManager) {
+        val domains = listOf(
+            "https://lens.google.com",
+            "https://www.google.com",
+            "https://google.com",
+            "https://accounts.google.com",
+        )
+        for (url in domains) {
+            val raw = cm.getCookie(url) ?: continue
+            for (pair in raw.split(";")) {
+                val name = pair.substringBefore("=").trim()
+                if (name.isNotEmpty()) {
+                    cm.setCookie(url, "$name=; Max-Age=0; path=/")
+                }
+            }
+        }
+        cm.flush()
+    }
+
     override fun onDestroy() {
         super.onDestroy()
         translateBridge?.let {

@@ -1553,7 +1553,21 @@ fun CircleToSearchScreen(
                         if (wv != null) {
                             loadedEngines[selectedEngine] = false
                             refreshingEngine = selectedEngine
-                            wv.reload()
+                            val img = encodedUploadImage
+                            if (selectedEngine == SearchEngine.TinEye &&
+                                img != null &&
+                                !wv.url.orEmpty().contains("/search/")
+                            ) {
+                                wv.tag = "direct-upload"
+                                val (base, html) = ImageSearchUploader.uploadPage(
+                                    engine = SearchEngine.TinEye,
+                                    image = img,
+                                    language = java.util.Locale.getDefault().language,
+                                )
+                                wv.loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
+                            } else {
+                                wv.reload()
+                            }
                         }
                     },
                     modifier = Modifier.fillMaxSize()

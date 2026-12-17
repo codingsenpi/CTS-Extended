@@ -137,6 +137,10 @@ object ImageSearchUploader {
               fd.append('image', file);
               var r = await fetch('https://tineye.com/api/v1/result_json/?sort=score&order=desc',
                     { method: 'POST', body: fd, credentials: 'include' });
+              if (r.status === 403 || r.status === 503) {
+                location.replace('https://tineye.com/?verify=1');
+                return;
+              }
               if (!r.ok) { var t = await r.text(); throw new Error('HTTP ' + r.status + ' — ' + t.slice(0, 120)); }
               var j = await r.json();
               if (!j.query_hash) throw new Error('unexpected response');
