@@ -197,8 +197,12 @@ import com.akslabs.circletosearch.ui.theme.OverlayGradientColors
 import com.akslabs.circletosearch.utils.FriendlyMessageManager
 import com.akslabs.circletosearch.utils.ImageSearchUploader
 import com.akslabs.circletosearch.utils.ImageUtils
+import com.akslabs.circletosearch.utils.InstantOcrScanner
+import com.akslabs.circletosearch.utils.InstantOcrStore
+import com.akslabs.circletosearch.utils.OcrLanguagePreferences
 import com.akslabs.circletosearch.utils.QrResult
 import com.akslabs.circletosearch.utils.QrResultWithBounds
+import dev.davidv.translator.languageNameComparator
 import dev.davidv.translator.localizedName
 import com.akslabs.circletosearch.utils.QrScanner
 import com.akslabs.circletosearch.ui.qrResultShortLabel
@@ -234,62 +238,6 @@ private const val TRANSLATE_TRIGGER_DELAY_MS = 400L
 
 /** Lets the Circle to Search chrome hide before the translator overlay draws. */
 private const val TRANSLATE_HIDE_DELAY_MS = 150L
-
-/**
- * Runs the translator module's OCR over [bmp] and returns its recognized source words —
- * no translation, no overlay bitmap. [onRegions] fires as soon as detection boxes arrive
- * (for the scan animation). Returns null on failure: missing OCR models and no-text both
- * show a toast.
- */
-private suspend fun runInstantScreenshotOcr(
-    context: android.content.Context,
-    bmp: Bitmap,
-    onRegions: (DetectedRegions) -> Unit,
-): ImageWordSelection? {
-    val app = context.applicationContext as? TranslatorApplication ?: return null
-    val coordinator = runCatching { app.translationCoordinator }.getOrNull() ?: return null
-    // The accessibility service exposes the configured target language when it is
-    // running, but the assistant launch path must also work with accessibility
-    // disabled — resolve the same setting from the translator application directly.
-    val target = CircleToSearchAccessibilityService.instance?.defaultTargetLanguage()
-        ?: runCatching {
-            app.languageCatalog?.languageByCode(
-                app.settingsManager.settings.value.defaultTargetLanguageCode
-            )
-        }.getOrNull()
-        ?: return null
-    var ocrMissing = false
-    var sourceDetectFailed = false
-    val result = coordinator.ocrWordsOnly(
-        bitmap = bmp,
-        to = target,
-        onDetectedRegions = { boxes, w, h -> onRegions(DetectedRegions(w, h, boxes)) },
-        onOcrUnavailable = { ocrMissing = true },
-        onAutoSourceFailed = { sourceDetectFailed = true },
-    )
-    if (result == null) {
-        val messageId =
-            when {
-                ocrMissing -> dev.davidv.translator.R.string.ocr_models_missing
-                sourceDetectFailed -> R.string.label_language_detect_failed
-                else -> R.string.label_no_text_found
-            }
-        withContext(Dispatchers.Main) {
-            android.widget.Toast.makeText(
-                context,
-                context.getString(messageId),
-                android.widget.Toast.LENGTH_SHORT,
-            ).show()
-        }
-        return null
-    }
-    return ImageWordSelection(
-        imageWidth = result.imageWidth,
-        imageHeight = result.imageHeight,
-        sourceWords = result.sourceWords,
-        translatedWords = result.sourceWords,
-    )
-}
 
 /**
  * Fit (contain) mapping for a bitmap centered in a view — the app-side mirror of the
@@ -848,25 +796,35 @@ fun CircleToSearchScreen(
         }
     }
 
-    // Instant OCR: recognize the screenshot's words as soon as it arrives (module
-    // pipeline, no translation) — shown as tappable words over the frozen capture.
-    LaunchedEffect(screenshot) {
+    // Instant OCR: adopt capture-time pre-scan if available, or run inline on fallback.
+    // Re-runs when [ocrScanGeneration] bumps after the user changes OCR languages.
+    LaunchedEffect(screenshot, ocrScanGeneration) {
         instantWords = null
         instantRegions = null
         wordSelected = false
         val bmp = screenshot ?: return@LaunchedEffect
-        instantWords = runInstantScreenshotOcr(context, bmp) { instantRegions = it }
+        val preScan = InstantOcrStore.stateFor(bmp)
+        if (preScan == null) {
+            instantWords = InstantOcrScanner.scan(context, bmp) { instantRegions = it }?.words
+        } else {
+            while (!preScan.done) {
+                preScan.regions?.let { if (instantRegions !== it) instantRegions = it }
+                delay(16)
+            }
+            preScan.regions?.let { instantRegions = it }
+            instantWords = preScan.words
+        }
     }
 
-    // Active detected text regions: detected boxes during scan, or recognized word rects when ready
+    // Active detected text regions: word rects once recognition completes, or detected boxes while scanning
     val activeRegions = remember(instantRegions, instantWords) {
-        instantRegions ?: instantWords?.let { words ->
+        instantWords?.let { words ->
             DetectedRegions(
                 imageWidth = words.imageWidth,
                 imageHeight = words.imageHeight,
                 boxes = words.sourceWords.map { it.bounds }
             )
-        }
+        } ?: instantRegions
     }
 
     // The word overlay unmounts in these modes (dropping its selection) - drop ours too so
@@ -2382,7 +2340,7 @@ fun CircleToSearchScreen(
                                     val scanGeneration = entityScanGeneration
                                     scope.launch(kotlinx.coroutines.Dispatchers.IO) {
                                         val bmp = screenshot ?: return@launch
-                                        val sourceWords = cachedWords ?: runInstantScreenshotOcr(context, bmp) { }?.sourceWords
+                                        val sourceWords = cachedWords ?: InstantOcrScanner.scan(context, bmp)?.words?.sourceWords
                                         if (sourceWords == null) {
                                             kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
                                                 isExtractingEntities = false

@@ -107,6 +107,7 @@ class OverlayActivity : ComponentActivity() {
                         searchModeOverride = searchModeOverride.value,
                         onClose = { 
                             BitmapRepository.clear()
+                            com.akslabs.circletosearch.utils.InstantOcrStore.clear()
                             finish() 
                         }
                     )
@@ -184,6 +185,7 @@ class OverlayActivity : ComponentActivity() {
         translateBridge = null
         if (isFinishing) {
              com.akslabs.circletosearch.data.BitmapRepository.clear()
+             com.akslabs.circletosearch.utils.InstantOcrStore.clear()
              com.akslabs.circletosearch.utils.StorageUtils.clearAppCache(this)
         }
     }

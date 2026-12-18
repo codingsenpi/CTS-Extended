@@ -64,6 +64,8 @@ import com.akslabs.circletosearch.data.GestureType
 import com.akslabs.circletosearch.data.OverlayConfigurationManager
 import com.akslabs.circletosearch.data.OverlaySegment
 import com.akslabs.circletosearch.utils.ImageUtils
+import com.akslabs.circletosearch.utils.InstantOcrScanner
+import com.akslabs.circletosearch.utils.InstantOcrStore
 import java.util.concurrent.Executor
 import java.util.concurrent.Executors
 import androidx.compose.animation.core.animate
@@ -174,6 +176,12 @@ class CircleToSearchAccessibilityService : AccessibilityService() {
             }.onFailure {
                 android.util.Log.e("CircleToSearch", "Translator overlay bridge failed to start", it)
                 translatorBridge = null
+            }
+        }
+        // Pre-warm the OCR catalog on background thread so the first search is instant.
+        instantOcrScope.launch {
+            runCatching {
+                (applicationContext as? dev.davidv.translator.TranslatorApplication)?.languageCatalog
             }
         }
 
@@ -1036,6 +1044,19 @@ class CircleToSearchAccessibilityService : AccessibilityService() {
                             
                             // Store in Repository (In-Memory)
                             BitmapRepository.setScreenshot(copy)
+
+                            // Pre-scan: start instant OCR now, in parallel with overlay launch
+                            val ocrScanState = InstantOcrStore.beginScan(copy)
+                            instantScanJob?.cancel()
+                            instantScanJob = instantOcrScope.launch {
+                                val output = InstantOcrScanner.scan(
+                                    applicationContext,
+                                    copy,
+                                ) { ocrScanState.regions = it }
+                                ocrScanState.words = output?.words
+                                ocrScanState.detection = output?.detection ?: emptyList()
+                                ocrScanState.done = true
+                            }
                             
                             // Launch Overlay Immediately
                             launchOverlay(searchModeOverride)
@@ -1130,6 +1151,13 @@ class CircleToSearchAccessibilityService : AccessibilityService() {
     }
 
     private val stickerAnimScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+
+    // Capture-time instant-OCR scan: started the moment the screenshot lands so
+    // it overlaps the overlay's launch animation instead of starting from zero
+    // after the overlay composes. Results flow through InstantOcrStore into the
+    // screen; cancelled on the next capture and on memory pressure.
+    private val instantOcrScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private var instantScanJob: Job? = null
 
     private val stickerFrameClock = object : MonotonicFrameClock {
         override suspend fun <R> withFrameNanos(onFrame: (Long) -> R): R =
@@ -1773,6 +1801,14 @@ class CircleToSearchAccessibilityService : AccessibilityService() {
     }
 
     override fun onInterrupt() {}
+
+    override fun onTrimMemory(level: Int) {
+        super.onTrimMemory(level)
+        if (level >= TRIM_MEMORY_BACKGROUND) {
+            BitmapRepository.clear()
+            InstantOcrStore.clear()
+        }
+    }
 
     // --- Hardware button triggers ---
     // Volume-key triggers consume ONLY the events that belong to a trigger

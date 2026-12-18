@@ -1,6 +1,7 @@
 package com.akslabs.circletosearch
 
 import android.accessibilityservice.AccessibilityService
+import com.akslabs.circletosearch.utils.InstantOcrStore
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -474,7 +475,17 @@ class TranslatorOverlayBridge(
     capturedScanning = true
     serviceScope.launch {
       try {
-        translateRegionBitmap(cropped, region)
+        translateRegionBitmap(
+          cropped,
+          region,
+          precomputedDetection = InstantOcrStore.detectionForCrop(
+            screenshot,
+            region.left,
+            region.top,
+            region.width(),
+            region.height(),
+          ),
+        )
       } finally {
         capturedScanning = false
       }
@@ -528,6 +539,7 @@ class TranslatorOverlayBridge(
   private suspend fun translateRegionBitmap(
     bitmap: Bitmap,
     region: Rect,
+    precomputedDetection: List<uniffi.translator_core.DetectedTextBox>? = null,
   ) {
     val session = overlaySession
     val coordinator = translationCoordinator ?: return
@@ -549,6 +561,7 @@ class TranslatorOverlayBridge(
           onDetectedRegions = { boxes, w, h ->
             surfaceState.regions.value = DetectedRegions(w, h, boxes)
           },
+          precomputedDetection = precomputedDetection,
         )
       }
 

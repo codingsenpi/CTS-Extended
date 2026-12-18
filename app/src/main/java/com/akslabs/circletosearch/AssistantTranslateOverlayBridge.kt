@@ -445,7 +445,17 @@ class AssistantTranslateOverlayBridge(
     capturedScanning = true
     serviceScope.launch {
       try {
-        translateRegionBitmap(cropped, region)
+        translateRegionBitmap(
+          cropped,
+          region,
+          precomputedDetection = com.akslabs.circletosearch.utils.InstantOcrStore.detectionForCrop(
+            screenshot,
+            region.left,
+            region.top,
+            region.width(),
+            region.height(),
+          ),
+        )
       } finally {
         capturedScanning = false
       }
@@ -461,7 +471,11 @@ class AssistantTranslateOverlayBridge(
     return Bitmap.createBitmap(full, cropLeft, cropTop, cropWidth, cropHeight)
   }
 
-  private suspend fun translateRegionBitmap(bitmap: Bitmap, region: Rect) {
+  private suspend fun translateRegionBitmap(
+    bitmap: Bitmap,
+    region: Rect,
+    precomputedDetection: List<uniffi.translator_core.DetectedTextBox>? = null,
+  ) {
     val session = overlaySession
     val coordinator = translationCoordinator ?: return
     val sourceLang = ocrSourceLanguage()
@@ -482,6 +496,7 @@ class AssistantTranslateOverlayBridge(
           onDetectedRegions = { boxes, w, h ->
             surfaceState.regions.value = DetectedRegions(w, h, boxes)
           },
+          precomputedDetection = precomputedDetection,
         )
       }
 
