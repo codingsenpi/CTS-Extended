@@ -44,6 +44,19 @@
 # Ignore missing okhttp3 classes since OkHttp is not included as a dependency.
 -dontwarn okhttp3.**
 
+# --- JNA + UniFFI (translator module) --------------------------------------
+-keep class com.sun.jna.** { *; }
+-keep interface com.sun.jna.** { *; }
+-keepclassmembers class com.sun.jna.** { *; }
+-keepclasseswithmembernames,includedescriptorclasses class * {
+    native <methods>;
+}
+
+-keep class uniffi.** { *; }
+-keep class dev.davidv.translator.** { *; }
+-dontwarn java.awt.**
+-dontwarn com.sun.jna.**
+
 -keepclasseswithmembernames class * {
     native <methods>;
 }
