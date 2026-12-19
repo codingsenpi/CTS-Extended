@@ -45,9 +45,11 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
@@ -89,19 +91,22 @@ private fun copyToClipboard(
 }
 
 private const val MENU_COPY = 1
-private const val MENU_SHARE = 2
-private const val MENU_SEARCH = 3
-private const val MENU_SEARCH_EXTERNAL = 4
+private const val MENU_SELECT_ALL = 2
+private const val MENU_SHARE = 3
+private const val MENU_SEARCH = 4
+private const val MENU_SEARCH_EXTERNAL = 5
 
 /**
- * A floating text-selection action bar (Copy / Share / Web search) over the image, mirroring the
- * system text toolbar. `textProvider`/`rectProvider` are read live so the bar follows the
- * selection. Returns a callback; the caller drives `startActionMode`.
+ * A floating text-selection action bar (Copy / Select all / Share / Web search) over the image,
+ * mirroring the system text toolbar. `textProvider`/`rectProvider` are read live so the bar follows
+ * the selection. Returns a callback; the caller drives `startActionMode`.
  */
 private class SelectionActionModeCallback(
   private val context: Context,
   private val textProvider: () -> String,
   private val rectProvider: () -> android.graphics.Rect,
+  private val onSelectAll: () -> Unit,
+  private val canSelectAll: () -> Boolean,
   private val onSearchText: ((String) -> Unit)? = null,
   private val onFinished: () -> Unit,
 ) : ActionMode.Callback2() {
@@ -110,12 +115,13 @@ private class SelectionActionModeCallback(
     menu: Menu,
   ): Boolean {
     menu.add(0, MENU_COPY, 0, android.R.string.copy)
-    menu.add(0, MENU_SHARE, 1, "Share")
+    menu.add(0, MENU_SELECT_ALL, 1, R.string.select_all)
+    menu.add(0, MENU_SHARE, 2, "Share")
     if (onSearchText != null) {
-      menu.add(0, MENU_SEARCH, 2, "Search")
-      menu.add(0, MENU_SEARCH_EXTERNAL, 3, "In Browser")
+      menu.add(0, MENU_SEARCH, 3, "Search")
+      menu.add(0, MENU_SEARCH_EXTERNAL, 4, "In Browser")
     } else {
-      menu.add(0, MENU_SEARCH_EXTERNAL, 2, "Web search")
+      menu.add(0, MENU_SEARCH_EXTERNAL, 3, "Web search")
     }
     return true
   }
@@ -123,7 +129,10 @@ private class SelectionActionModeCallback(
   override fun onPrepareActionMode(
     mode: ActionMode,
     menu: Menu,
-  ): Boolean = false
+  ): Boolean {
+    menu.findItem(MENU_SELECT_ALL)?.isVisible = canSelectAll()
+    return true
+  }
 
   override fun onActionItemClicked(
     mode: ActionMode,
@@ -132,6 +141,10 @@ private class SelectionActionModeCallback(
     val text = textProvider()
     when (item.itemId) {
       MENU_COPY -> copyToClipboard(context, text)
+      MENU_SELECT_ALL -> {
+        onSelectAll()
+        return true
+      }
       MENU_SHARE -> {
         val intent =
           Intent(Intent.ACTION_SEND).apply {
@@ -197,9 +210,13 @@ fun WordSelectionOverlay(
   clearSelectionSignal: Int = 0,
   initialTapOffset: Offset? = null,
   onInitialTapConsumed: () -> Unit = {},
+  longPressDrag: Boolean = false,
+  pendingSelectRegion: android.graphics.Rect? = null,
+  onSelectRegionHandled: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val view = LocalView.current
+  val haptic = LocalHapticFeedback.current
   val handlePainter = painterResource(R.drawable.selection_handle)
   // Loupe under the dragging finger so the text/handle isn't obscured. Native Magnifier is API
   // 28+; older devices simply get no loupe.
@@ -233,19 +250,6 @@ fun WordSelectionOverlay(
       selEnd = null
     }
   }
-  LaunchedEffect(words, initialTapOffset, layoutCoords) {
-    val tap = initialTapOffset ?: return@LaunchedEffect
-    val lc = layoutCoords ?: return@LaunchedEffect
-    val t = fitTransform(lc.size.width.toFloat(), lc.size.height.toFloat(), imageWidth, imageHeight)
-    val idx = selectionWordAt(words, t.unmapX(tap.x), t.unmapY(tap.y))?.toInt()
-    if (idx != null) {
-      selStart = idx
-      selEnd = idx
-    }
-    onInitialTapConsumed()
-  }
-  // Pills, handles, bounds and copy text all come from translator-rs in one call, so this overlay
-  // and the Qt one cannot disagree about what a drag selected.
   val selection =
     remember(words, selStart, selEnd) {
       val s = selStart
@@ -254,6 +258,62 @@ fun WordSelectionOverlay(
     }
   val selectedText = rememberUpdatedState(selection?.text ?: "")
   val rectState = rememberUpdatedState(contentRect)
+
+  fun recomputeRect() {
+    val s = selStart ?: return
+    val e = selEnd ?: return
+    val coords = layoutCoords ?: return
+    val size = coords.size
+    val t = fitTransform(size.width.toFloat(), size.height.toFloat(), imageWidth, imageHeight)
+    val box = selectionResolve(words, s.toUInt(), e.toUInt())?.bounds ?: return
+    val l = t.mapX(box.left.toFloat())
+    val top = t.mapY(box.top.toFloat())
+    val r = t.mapX(box.right.toFloat())
+    val b = t.mapY(box.bottom.toFloat())
+    val topLeft = coords.localToRoot(Offset(l, top))
+    val bottomRight = coords.localToRoot(Offset(r, b))
+    contentRect =
+      android.graphics.Rect(
+        topLeft.x.toInt(),
+        topLeft.y.toInt(),
+        bottomRight.x.toInt(),
+        bottomRight.y.toInt(),
+      )
+  }
+
+  LaunchedEffect(words, initialTapOffset, layoutCoords) {
+    val tap = initialTapOffset ?: return@LaunchedEffect
+    val lc = layoutCoords ?: return@LaunchedEffect
+    val t = fitTransform(lc.size.width.toFloat(), lc.size.height.toFloat(), imageWidth, imageHeight)
+    val idx = selectionWordAt(words, t.unmapX(tap.x), t.unmapY(tap.y))?.toInt()
+    if (idx != null) {
+      selStart = idx
+      selEnd = idx
+      recomputeRect()
+    }
+    onInitialTapConsumed()
+  }
+
+  LaunchedEffect(pendingSelectRegion) {
+    val region = pendingSelectRegion ?: return@LaunchedEffect
+    var first: Int? = null
+    var last: Int? = null
+    words.forEachIndexed { i, w ->
+      val b = w.bounds
+      val l = b.cx - b.width / 2f
+      val r = b.cx + b.width / 2f
+      val tp = b.cy - b.height / 2f
+      val btm = b.cy + b.height / 2f
+      if (r >= region.left && l <= region.right && btm >= region.top && tp <= region.bottom) {
+        if (first == null) first = i
+        last = i
+      }
+    }
+    selStart = first
+    selEnd = last
+    if (first != null) recomputeRect()
+    onSelectRegionHandled()
+  }
 
   // Drive the floating action bar: present while there's a selection and no active drag.
   var actionMode by remember { mutableStateOf<ActionMode?>(null) }
@@ -266,13 +326,23 @@ fun WordSelectionOverlay(
               context = context,
               textProvider = { selectedText.value },
               rectProvider = { rectState.value },
+              onSelectAll = {
+                if (words.isNotEmpty()) {
+                  selStart = 0
+                  selEnd = words.size - 1
+                  recomputeRect()
+                }
+              },
+              canSelectAll = {
+                words.isNotEmpty() && !(selStart == 0 && selEnd == words.size - 1)
+              },
               onSearchText = { query -> onSearchTextState.value?.invoke(query) },
               onFinished = { actionMode = null },
             ),
             ActionMode.TYPE_FLOATING,
           )
       } else {
-        actionMode?.invalidateContentRect()
+        actionMode?.invalidate()
       }
     } else {
       actionMode?.finish()
@@ -287,32 +357,10 @@ fun WordSelectionOverlay(
     modifier =
       modifier
         .onGloballyPositioned { layoutCoords = it }
-        .pointerInput(words, imageWidth, imageHeight) {
+        .pointerInput(words, imageWidth, imageHeight, longPressDrag) {
           val slop = viewConfiguration.touchSlop
 
           fun transform() = fitTransform(size.width.toFloat(), size.height.toFloat(), imageWidth, imageHeight)
-
-          fun recomputeRect() {
-            val s = selStart ?: return
-            val e = selEnd ?: return
-            val coords = layoutCoords ?: return
-            val t = transform()
-            val box = selectionResolve(words, s.toUInt(), e.toUInt())?.bounds ?: return
-            val l = t.mapX(box.left.toFloat())
-            val top = t.mapY(box.top.toFloat())
-            val r = t.mapX(box.right.toFloat())
-            val b = t.mapY(box.bottom.toFloat())
-            // Map the local bounds through the container's zoom/pan to root-view coords.
-            val topLeft = coords.localToRoot(Offset(l, top))
-            val bottomRight = coords.localToRoot(Offset(r, b))
-            contentRect =
-              android.graphics.Rect(
-                topLeft.x.toInt(),
-                topLeft.y.toInt(),
-                bottomRight.x.toInt(),
-                bottomRight.y.toInt(),
-              )
-          }
 
           // Loupe raised a full bubble-height above the finger so it isn't occluded. The finger's
           // root-view position comes through the container transform, so it tracks under zoom.
@@ -381,14 +429,51 @@ fun WordSelectionOverlay(
             } else {
               // Not a handle: observe without consuming so the container can pan/zoom; a tap (no
               // drag) selects the word under the finger, or clears when it's on empty space.
+              // With [longPressDrag], holding still on a word past the long-press timeout
+              // anchors a selection and dragging extends it word-by-word.
               var moved = false
+              var anchored = false
+              val downWord = wordAt(down.position)
               while (true) {
                 val event = awaitPointerEvent()
                 val change = event.changes.firstOrNull { it.id == down.id } ?: break
                 if (!change.pressed) break
                 if (!moved && (change.position - down.position).getDistance() > slop) moved = true
+                if (!anchored && longPressDrag && !moved &&
+                  downWord != null &&
+                  change.uptimeMillis - down.uptimeMillis >=
+                    android.view.ViewConfiguration.getLongPressTimeout()
+                ) {
+                  anchored = true
+                  dragging = true
+                  haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                  selStart = downWord
+                  selEnd = downWord
+                  recomputeRect()
+                }
+                if (!anchored) continue
+                change.consume()
+                val anchor = selStart
+                if (anchor != null) {
+                  val tt = transform()
+                  val axis = selectionWordAxis(words, anchor.toUInt())
+                  selectionNearestWord(
+                    words,
+                    tt.unmapX(change.position.x),
+                    tt.unmapY(change.position.y),
+                    axis,
+                  )?.let { nw ->
+                    selStart = min(anchor, nw.toInt())
+                    selEnd = max(anchor, nw.toInt())
+                    recomputeRect()
+                  }
+                }
+                showMagnifier(change.position)
               }
-              if (!moved) {
+              if (anchored) {
+                dragging = false
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) magnifier?.dismiss()
+              } else if (!moved) {
                 val w = wordAt(down.position)
                 selStart = w
                 selEnd = w
