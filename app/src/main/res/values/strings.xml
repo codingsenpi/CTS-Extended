@@ -269,6 +269,17 @@
     <!-- Google Lens Only unavailability dialog -->
     <string name="lens_unavailable_title">Google Lens app not found</string>
     <string name="lens_unavailable_message">Google Lens Only mode launches an external Google Lens app directly, but none of the supported apps were found or enabled on your device.\n\nSupported packages:\n• Google Lens (com.google.ar.lens)\n• Google App (com.google.android.googlequicksearchbox)\n• Google Gallery (com.google.android.apps.Gallery)\n\nYou can still use Google Lens inside the Multi-Search sheet.</string>
+
+    <!-- Web results long-press menu -->
+    <string name="web_menu_copy_link">Copy link URL</string>
+    <string name="web_menu_open_browser">Open in browser</string>
+    <string name="web_menu_share">Share</string>
+    <string name="web_menu_copy_image">Copy image URL</string>
+    <string name="web_menu_save_image">Save image</string>
+    <string name="web_menu_image_saved">Image saved to Pictures/CircleToSearch</string>
+    <string name="web_menu_copy_link_text">Copy link text</string>
+    <string name="web_menu_open_link">Open link</string>
+    <string name="web_menu_open_image">Open image</string>
     <string name="toolbar_btn_copy">Copy</string>
     <string name="toolbar_btn_share">Share</string>
     <string name="toolbar_btn_translate">Translate</string>

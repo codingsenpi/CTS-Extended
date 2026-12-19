@@ -630,6 +630,7 @@ fun CircleToSearchScreen(
     var instantWords by remember(screenshot) { mutableStateOf<ImageWordSelection?>(null) }
     var instantRegions by remember(screenshot) { mutableStateOf<DetectedRegions?>(null) }
     var pendingWordTap by remember(screenshot) { mutableStateOf<Offset?>(null) }
+    var pendingWordSelectRegion by remember(screenshot) { mutableStateOf<android.graphics.Rect?>(null) }
     // A word selection in the instant-OCR overlay hides the bottom bar; tapping outside the
     // text clears the selection and the bar comes back.
     var wordSelected by remember { mutableStateOf(false) }
@@ -834,6 +835,96 @@ fun CircleToSearchScreen(
     // the bottom bar doesn't stay hidden after leaving them.
     LaunchedEffect(isEntityExtractMode, isTranslatorMode) {
         if (isEntityExtractMode || isTranslatorMode) wordSelected = false
+    }
+
+    fun copyWebText(text: String) {
+        val cm = context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as? android.content.ClipboardManager ?: return
+        cm.setPrimaryClip(android.content.ClipData.newPlainText("url", text))
+    }
+
+    fun openUrlExternally(url: String) {
+        runCatching {
+            context.startActivity(
+                android.content.Intent(android.content.Intent.ACTION_VIEW, Uri.parse(url))
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
+    fun shareWebUrl(url: String) {
+        val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
+            type = "text/plain"
+            putExtra(android.content.Intent.EXTRA_TEXT, url)
+        }
+        runCatching {
+            context.startActivity(
+                android.content.Intent.createChooser(intent, null)
+                    .addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK),
+            )
+        }
+    }
+
+    fun downloadWebImage(url: String, userAgent: String) {
+        val name = url.substringAfterLast('/').substringBefore('?')
+            .ifBlank { "image.jpg" }
+            .let { if ('.' in it) it else "$it.jpg" }
+        val request = android.app.DownloadManager.Request(Uri.parse(url))
+            .setTitle(name)
+            .setDescription("Circle to Search")
+            .setNotificationVisibility(
+                android.app.DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED,
+            )
+            .setDestinationInExternalPublicDir(
+                android.os.Environment.DIRECTORY_PICTURES,
+                "CircleToSearch/$name",
+            )
+        android.webkit.CookieManager.getInstance().getCookie(url)?.let { request.addRequestHeader("Cookie", it) }
+        request.addRequestHeader("User-Agent", userAgent)
+        (context.getSystemService(android.content.Context.DOWNLOAD_SERVICE) as? android.app.DownloadManager)
+            ?.enqueue(request)
+        android.widget.Toast.makeText(
+            context,
+            context.getString(R.string.web_menu_image_saved),
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
+    }
+
+    fun showWebViewMenu(
+        anchor: android.view.View,
+        touchX: Int,
+        touchY: Int,
+        actions: List<Pair<String, () -> Unit>>,
+    ) {
+        val popup = android.widget.ListPopupWindow(context)
+        popup.anchorView = anchor
+        popup.verticalOffset = touchY
+        val longest = actions.maxOfOrNull { it.first } ?: ""
+        val item = android.view.LayoutInflater.from(context)
+            .inflate(android.R.layout.simple_list_item_1, null)
+        (item as? android.widget.TextView)?.text = longest
+        item.measure(
+            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
+            android.view.View.MeasureSpec.makeMeasureSpec(0, android.view.View.MeasureSpec.UNSPECIFIED),
+        )
+        val densityPx = context.resources.displayMetrics.density
+        val width = item.measuredWidth + (item.measuredWidth * 0.5f).toInt() + (48 * densityPx).toInt()
+        popup.setContentWidth(width)
+        popup.horizontalOffset =
+            (touchX + width)
+                .coerceAtMost(context.resources.displayMetrics.widthPixels - width - 8)
+                .coerceAtLeast(0)
+        popup.setAdapter(
+            android.widget.ArrayAdapter(
+                context,
+                android.R.layout.simple_list_item_1,
+                actions.map { it.first },
+            )
+        )
+        popup.setOnItemClickListener { _, _, position, _ ->
+            popup.dismiss()
+            actions[position].second()
+        }
+        runCatching { popup.show() }
     }
 
     // Helper to create and configure WebView
@@ -1190,7 +1281,11 @@ fun CircleToSearchScreen(
                 }
             }
             isNestedScrollingEnabled = true
+            var menuTouchX = 0f
+            var menuTouchY = 0f
             setOnTouchListener { v, event ->
+                menuTouchX = event.x
+                menuTouchY = event.y
                 when (event.action) {
                     android.view.MotionEvent.ACTION_DOWN -> {
                         v.parent.requestDisallowInterceptTouchEvent(true)
@@ -1200,6 +1295,44 @@ fun CircleToSearchScreen(
                     }
                 }
                 false
+            }
+            setOnLongClickListener {
+                val hit = hitTestResult
+                if (hit.type == android.webkit.WebView.HitTestResult.UNKNOWN_TYPE ||
+                    hit.type == android.webkit.WebView.HitTestResult.EDIT_TEXT_TYPE
+                ) {
+                    return@setOnLongClickListener false
+                }
+                val msg = android.os.Message()
+                msg.target = android.os.Handler(android.os.Looper.getMainLooper()) { m ->
+                    val b = m.data
+                    val linkUrl = b?.getString("url")
+                    val imageUrl = b?.getString("src") ?: hit.extra
+                    val linkText = b?.getString("title")
+                    val actions = mutableListOf<Pair<String, () -> Unit>>()
+                    if (!imageUrl.isNullOrBlank() && imageUrl != linkUrl) {
+                        val img = imageUrl
+                        actions += ctx.getString(R.string.web_menu_open_image) to { loadUrl(img) }
+                        actions += ctx.getString(R.string.web_menu_copy_image) to { copyWebText(img) }
+                        actions += ctx.getString(R.string.web_menu_save_image) to { downloadWebImage(img, settings.userAgentString) }
+                    }
+                    if (!linkUrl.isNullOrBlank()) {
+                        val lnk = linkUrl
+                        actions += ctx.getString(R.string.web_menu_open_link) to { loadUrl(lnk) }
+                        actions += ctx.getString(R.string.web_menu_copy_link) to { copyWebText(lnk) }
+                        if (!linkText.isNullOrBlank()) {
+                            actions += ctx.getString(R.string.web_menu_copy_link_text) to { copyWebText(linkText) }
+                        }
+                        actions += ctx.getString(R.string.web_menu_share) to { shareWebUrl(lnk) }
+                        actions += ctx.getString(R.string.web_menu_open_browser) to { openUrlExternally(lnk) }
+                    }
+                    if (actions.isNotEmpty()) {
+                        showWebViewMenu(this, menuTouchX.toInt(), menuTouchY.toInt(), actions)
+                    }
+                    true
+                }
+                requestFocusNodeHref(msg)
+                true
             }
         }
     }
@@ -1941,6 +2074,9 @@ fun CircleToSearchScreen(
                                 clearSelectionSignal = wordSelectionClearSignal,
                                 initialTapOffset = pendingWordTap,
                                 onInitialTapConsumed = { pendingWordTap = null },
+                                longPressDrag = true,
+                                pendingSelectRegion = pendingWordSelectRegion,
+                                onSelectRegionHandled = { pendingWordSelectRegion = null },
                             )
                         }
                     }
