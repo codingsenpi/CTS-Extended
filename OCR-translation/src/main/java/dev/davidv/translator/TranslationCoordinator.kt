@@ -317,6 +317,7 @@ class TranslationCoordinator(
     to: Language,
     sourceSelection: OcrSourceSelection = OcrSourceSelection.Auto,
     readingOrder: ReadingOrder? = null,
+    maxImageSizeOverride: Int? = null,
     onDetectedRegions: (List<uniffi.translator_core.OrientedRect>, Int, Int) -> Unit = { _, _, _ -> },
     onOcrUnavailable: () -> Unit = {},
     onAutoSourceFailed: () -> Unit = {},
@@ -326,8 +327,7 @@ class TranslationCoordinator(
       try {
         val catalog = imageProcessor.loadCatalog() ?: return@withContext null
         val minConfidence = settingsManager.settings.value.minConfidence
-        val backgroundMode = settingsManager.settings.value.backgroundMode
-        val maxImageSize = settingsManager.settings.value.maxImageSize
+        val maxImageSize = maxImageSizeOverride ?: settingsManager.settings.value.maxImageSize
         val ocrStart = System.currentTimeMillis()
         val srcAddr = NativeBitmap.lockPixels(bitmap)
         if (srcAddr == 0L) {
@@ -361,7 +361,7 @@ class TranslationCoordinator(
             target,
             minConfidence,
             readingOrder,
-            backgroundMode,
+            BackgroundMode.BLACK_ON_WHITE,
             detection,
           )
         }

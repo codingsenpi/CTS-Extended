@@ -628,6 +628,7 @@ fun CircleToSearchScreen(
     // Instant OCR over the screenshot: recognized source words — tap a word to select and copy.
     var instantWords by remember(screenshot) { mutableStateOf<ImageWordSelection?>(null) }
     var instantRegions by remember(screenshot) { mutableStateOf<DetectedRegions?>(null) }
+    var pendingWordTap by remember(screenshot) { mutableStateOf<Offset?>(null) }
     // A word selection in the instant-OCR overlay hides the bottom bar; tapping outside the
     // text clears the selection and the bar comes back.
     var wordSelected by remember { mutableStateOf(false) }
@@ -660,6 +661,7 @@ fun CircleToSearchScreen(
 
         // Clear previous state if starting new draw
         isTextSearchMode = false
+        pendingWordTap = null
         currentPathPoints.clear()
         currentPathPoints.add(offset)
         selectionRect = null
@@ -1891,6 +1893,17 @@ fun CircleToSearchScreen(
                                 onDragCancel = { currentPathPoints.clear() },
                             )
                         }
+                        .then(
+                            if (instantWords == null && screenshot != null && !isEntityExtractMode) {
+                                Modifier.pointerInput(screenshot) {
+                                    detectTapGestures { offset ->
+                                        pendingWordTap = offset
+                                    }
+                                }
+                            } else {
+                                Modifier
+                            }
+                        )
                 ) {
                     if (screenshot != null && !isEntityExtractMode) {
                         // 1. Text scan animation and highlight overlay
@@ -1899,6 +1912,7 @@ fun CircleToSearchScreen(
                                 regions = activeRegions,
                                 imageWidth = screenshot.width,
                                 imageHeight = screenshot.height,
+                                isReady = instantWords != null,
                                 modifier = Modifier.fillMaxSize(),
                             )
                         }
@@ -1924,6 +1938,8 @@ fun CircleToSearchScreen(
                                     executeTextSearch(query)
                                 },
                                 clearSelectionSignal = wordSelectionClearSignal,
+                                initialTapOffset = pendingWordTap,
+                                onInitialTapConsumed = { pendingWordTap = null },
                             )
                         }
                     }

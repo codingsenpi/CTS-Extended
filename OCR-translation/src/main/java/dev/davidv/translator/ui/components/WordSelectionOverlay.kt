@@ -195,6 +195,8 @@ fun WordSelectionOverlay(
   onSelectionChanged: (Boolean) -> Unit = {},
   onSearchText: ((String) -> Unit)? = null,
   clearSelectionSignal: Int = 0,
+  initialTapOffset: Offset? = null,
+  onInitialTapConsumed: () -> Unit = {},
 ) {
   val context = LocalContext.current
   val view = LocalView.current
@@ -230,6 +232,17 @@ fun WordSelectionOverlay(
       selStart = null
       selEnd = null
     }
+  }
+  LaunchedEffect(words, initialTapOffset, layoutCoords) {
+    val tap = initialTapOffset ?: return@LaunchedEffect
+    val lc = layoutCoords ?: return@LaunchedEffect
+    val t = fitTransform(lc.size.width.toFloat(), lc.size.height.toFloat(), imageWidth, imageHeight)
+    val idx = selectionWordAt(words, t.unmapX(tap.x), t.unmapY(tap.y))?.toInt()
+    if (idx != null) {
+      selStart = idx
+      selEnd = idx
+    }
+    onInitialTapConsumed()
   }
   // Pills, handles, bounds and copy text all come from translator-rs in one call, so this overlay
   // and the Qt one cannot disagree about what a drag selected.

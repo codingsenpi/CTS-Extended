@@ -75,11 +75,19 @@ internal object InstantOcrScanner {
                 checkedLanguages.map { uniffi.translator_core.LanguageCode(it) },
             )
         }
+        // When a single OCR language is selected, pass it as `to` as well so
+        // source == target makes translation an identity no-op.
+        val effectiveTarget = if (checkedLanguages.size == 1) {
+            runCatching { app.languageCatalog?.languageByCode(checkedLanguages.first()) }.getOrNull() ?: target
+        } else {
+            target
+        }
         var latestRegions: DetectedRegions? = null
         val result = coordinator.ocrWordsOnly(
             bitmap = bmp,
-            to = target,
+            to = effectiveTarget,
             sourceSelection = sourceSelection,
+            maxImageSizeOverride = 1024,
             onDetectedRegions = { boxes, w, h ->
                 val regions = DetectedRegions(w, h, boxes)
                 latestRegions = regions

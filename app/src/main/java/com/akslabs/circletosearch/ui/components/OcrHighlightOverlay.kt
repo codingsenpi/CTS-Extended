@@ -13,11 +13,13 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
@@ -56,6 +58,7 @@ fun OcrHighlightOverlay(
     regions: DetectedRegions?,
     imageWidth: Int,
     imageHeight: Int,
+    isReady: Boolean = true,
     modifier: Modifier = Modifier,
 ) {
     if (regions == null || regions.boxes.isEmpty()) {
@@ -64,12 +67,17 @@ fun OcrHighlightOverlay(
 
     val pulseAnim = remember { Animatable(0f) }
     val fadeInProgress = remember(regions) { Animatable(0f) }
+    val readyProgress by animateFloatAsState(
+        targetValue = if (isReady) 1f else 0f,
+        animationSpec = tween(durationMillis = 140, easing = FastOutSlowInEasing),
+        label = "ocrReadyFill",
+    )
 
     LaunchedEffect(regions) {
         fadeInProgress.snapTo(0f)
         fadeInProgress.animateTo(
             targetValue = 1f,
-            animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing)
+            animationSpec = tween(durationMillis = 220, easing = FastOutSlowInEasing)
         )
     }
 
@@ -125,18 +133,21 @@ fun OcrHighlightOverlay(
             val angleDeg = Math.toDegrees(box.angleRadians.toDouble()).toFloat()
 
             rotate(degrees = angleDeg, pivot = Offset(cx, cy)) {
-                // Frosted fill (10% - 13% opacity)
-                drawRoundRect(
-                    color = Color(0xFFF1F5F9).copy(alpha = (0.10f + 0.03f * pulse) * fade),
-                    topLeft = Offset(cx - w / 2f, cy - h / 2f),
-                    size = Size(w, h),
-                    cornerRadius = CornerRadius(h / 3f, h / 3f)
-                )
-                // Outline border (13% - 16% opacity)
+                if (readyProgress > 0.01f) {
+                    // Frosted fill (10% - 13% opacity) — fades in smoothly once words are selectable
+                    drawRoundRect(
+                        color = Color(0xFFF1F5F9).copy(alpha = (0.10f + 0.03f * pulse) * fade * readyProgress),
+                        topLeft = Offset(cx - w / 2f, cy - h / 2f),
+                        size = Size(w, h),
+                        cornerRadius = CornerRadius(h / 3f, h / 3f)
+                    )
+                }
+                // Outline border: subtle scan pulse while recognizing, crisp frosted border when ready
+                val borderAlpha = ((0.10f + 0.06f * pulse) * (1f - readyProgress) + (0.13f + 0.03f * pulse) * readyProgress) * fade
                 val borderBrush = Brush.linearGradient(
                     colors = listOf(
-                        Color(0xFFFFFFFF).copy(alpha = (0.13f + 0.03f * pulse) * fade),
-                        Color(0xFFE2E8F0).copy(alpha = (0.11f + 0.02f * pulse) * fade)
+                        Color(0xFFFFFFFF).copy(alpha = borderAlpha),
+                        Color(0xFFE2E8F0).copy(alpha = borderAlpha * 0.85f)
                     ),
                     start = Offset(cx - w / 2f, cy - h / 2f),
                     end = Offset(cx + w / 2f, cy + h / 2f)
