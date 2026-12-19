@@ -31,6 +31,34 @@ enum class LensLaunchResult {
 }
 
 /**
+ * Returns true if at least one supported external Google Lens package
+ * (Google Lens, Google App, or Google Gallery) is installed and able to
+ * handle an image search intent.
+ */
+fun isGoogleLensAppAvailable(context: Context): Boolean {
+    val pm = context.packageManager
+    val sendPackages = listOf(
+        "com.google.ar.lens",
+        "com.google.android.googlequicksearchbox",
+        "com.google.android.apps.Gallery",
+    )
+    if (sendPackages.any { pkg ->
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = "image/*"
+                setPackage(pkg)
+            }
+            pm.resolveActivity(intent, 0) != null
+        }
+    ) return true
+
+    val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+        setPackage("com.google.android.googlequicksearchbox")
+        data = Uri.parse("content://")
+    }
+    return pm.resolveActivity(viewIntent, 0) != null
+}
+
+/**
  * Launch Google Lens with the given image URI
  *
  * @param uri The URI of the image to search with Google Lens

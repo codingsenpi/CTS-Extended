@@ -12,8 +12,12 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -103,18 +107,37 @@ fun UnifiedSearchMethodSelector(
     // The flow IS the state — one reactive source drives both Home and Settings.
     // Writing via setUseGoogleLensOnly() triggers the SharedPreferences listener,
     // which emits into this flow, which recomposes this composable instantly.
+    val context = LocalContext.current
     val isLensOnly by uiPreferences.observeUseGoogleLensOnly().collectAsState(
         initial = uiPreferences.isUseGoogleLensOnly()
     )
+    var showUnavailableDialog by remember { mutableStateOf(false) }
 
     SearchMethodSelector(
         isLensOnly = isLensOnly,
         onMethodChange = { newValue ->
-            // commit() ensures the write is synchronous so the accessibility
-            // service and CircleToSearchScreen both read the updated value
-            // before the search is triggered.
-            uiPreferences.setUseGoogleLensOnly(newValue)
+            if (newValue && !isGoogleLensAppAvailable(context)) {
+                showUnavailableDialog = true
+            } else {
+                // commit() ensures the write is synchronous so the accessibility
+                // service and CircleToSearchScreen both read the updated value
+                // before the search is triggered.
+                uiPreferences.setUseGoogleLensOnly(newValue)
+            }
         },
         modifier = modifier
     )
+
+    if (showUnavailableDialog) {
+        AlertDialog(
+            onDismissRequest = { showUnavailableDialog = false },
+            title = { Text(stringResource(R.string.lens_unavailable_title)) },
+            text = { Text(stringResource(R.string.lens_unavailable_message)) },
+            confirmButton = {
+                TextButton(onClick = { showUnavailableDialog = false }) {
+                    Text(stringResource(android.R.string.ok))
+                }
+            }
+        )
+    }
 }

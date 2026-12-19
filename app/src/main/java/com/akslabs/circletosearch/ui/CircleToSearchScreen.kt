@@ -2090,49 +2090,6 @@ fun CircleToSearchScreen(
                                 }
                             )
                             androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_copy_url)) },
-                                leadingIcon = {
-                                    Icon(Icons.Default.ContentCopy, contentDescription = null)
-                                },
-                                onClick = {
-                                    if (searchUrl != null) {
-                                        val clipboard =
-                                            context.getSystemService(android.content.Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
-                                        val clip = android.content.ClipData.newPlainText(
-                                            "Search URL",
-                                            searchUrl
-                                        )
-                                        clipboard.setPrimaryClip(clip)
-                                    }
-                                    showMenu = false
-                                }
-                            )
-                            androidx.compose.material3.DropdownMenuItem(
-                                text = { Text(stringResource(R.string.menu_open_in_browser)) },
-                                leadingIcon = {
-                                    Icon(Icons.Default.OpenInNew, contentDescription = null)
-                                },
-                                onClick = {
-                                    val currentUrl = webViews[selectedEngine]?.url ?: searchUrl
-                                    if (currentUrl != null) {
-                                        try {
-                                            val intent = android.content.Intent(
-                                                android.content.Intent.ACTION_VIEW,
-                                                android.net.Uri.parse(currentUrl)
-                                            )
-                                            context.startActivity(intent)
-                                        } catch (e: Exception) {
-                                            android.util.Log.e(
-                                                "CircleToSearch",
-                                                "Failed to open browser",
-                                                e
-                                            )
-                                        }
-                                    }
-                                    showMenu = false
-                                }
-                            )
-                            androidx.compose.material3.DropdownMenuItem(
                                 text = { Text(stringResource(R.string.menu_settings)) },
                                 leadingIcon = {
                                     Icon(Icons.Default.Settings, contentDescription = null)

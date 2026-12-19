@@ -265,6 +265,10 @@
     <string name="ocr_lang_no_results">No languages match \"%1$s\"</string>
     <string name="ocr_lang_reset">Reset</string>
     <string name="ocr_lang_done">Done</string>
+
+    <!-- Google Lens Only unavailability dialog -->
+    <string name="lens_unavailable_title">Google Lens app not found</string>
+    <string name="lens_unavailable_message">Google Lens Only mode launches an external Google Lens app directly, but none of the supported apps were found or enabled on your device.\n\nSupported packages:\n• Google Lens (com.google.ar.lens)\n• Google App (com.google.android.googlequicksearchbox)\n• Google Gallery (com.google.android.apps.Gallery)\n\nYou can still use Google Lens inside the Multi-Search sheet.</string>
     <string name="toolbar_btn_copy">Copy</string>
     <string name="toolbar_btn_share">Share</string>
     <string name="toolbar_btn_translate">Translate</string>
