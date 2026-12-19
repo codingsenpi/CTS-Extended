@@ -230,6 +230,7 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import android.os.Build
 import androidx.compose.material.icons.filled.Apps
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material3.Surface
 
@@ -2383,7 +2384,7 @@ fun CircleToSearchScreen(
                             )
                         ) {
                             Icon(
-                                Icons.Default.Search,
+                                Icons.Default.AutoAwesome,
                                 contentDescription = stringResource(R.string.label_smartscan),
                                 modifier = Modifier.size(22.dp)
                             )
