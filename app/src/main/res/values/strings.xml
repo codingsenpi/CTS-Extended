@@ -294,6 +294,27 @@
     <string name="web_menu_copy_link_text">Copy link text</string>
     <string name="web_menu_open_link">Open link</string>
     <string name="web_menu_open_image">Open image</string>
+
+    <!-- Batch C: Text & AI Search Engines -->
+    <string name="engine_duckduckgo">DuckDuckGo</string>
+    <string name="engine_brave">Brave</string>
+    <string name="engine_ecosia">Ecosia</string>
+    <string name="engine_qwant">Qwant</string>
+    <string name="engine_startpage">Startpage</string>
+    <string name="engine_mojeek">Mojeek</string>
+    <string name="engine_perplexity">Perplexity</string>
+    <string name="engine_wikipedia">Wikipedia</string>
+    <string name="engine_kagi">Kagi</string>
+    <string name="engine_duckai">Duck.ai</string>
+    <string name="engine_braveleo">Brave Leo</string>
+    <string name="engine_braveai">Brave AI</string>
+    <string name="engine_custom">Custom</string>
+    <string name="section_text_engines">TEXT SEARCH ENGINES</string>
+    <string name="section_text_engines_subtitle">Choose which engines appear when searching selected text</string>
+    <string name="custom_engine_name_label">Custom engine name</string>
+    <string name="custom_engine_url_label">Search URL (%s for query)</string>
+    <string name="section_ai_prompts">AI IMAGE PROMPTS</string>
+    <string name="ai_prompt_label">Prompt for %1$s</string>
     <string name="toolbar_btn_copy">Copy</string>
     <string name="toolbar_btn_share">Share</string>
     <string name="toolbar_btn_translate">Translate</string>
