@@ -39,7 +39,6 @@ import com.akslabs.circletosearch.R
 import com.akslabs.circletosearch.TriggerReceiver
 import com.akslabs.circletosearch.data.OverlayConfigurationManager
 import com.akslabs.circletosearch.ui.components.AccessibilityDisclosureDialog
-import com.akslabs.circletosearch.ui.components.UnifiedSearchMethodSelector
 import com.akslabs.circletosearch.ui.wobblepulldown.isA11yGranted
 import com.akslabs.circletosearch.ui.wobblepulldown.isAssistantGranted
 import com.akslabs.circletosearch.utils.UIPreferences
@@ -257,27 +256,7 @@ fun HomeScreen(
                 }
             }
 
-            // ── 3. Primary Search Mode Selector ──────────────────────────
-            Text(
-                text = stringResource(R.string.section_search_method),
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(start = 4.dp, top = 4.dp)
-            )
-
-            Surface(
-                shape = RoundedCornerShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceContainerLow,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                UnifiedSearchMethodSelector(
-                    uiPreferences = uiPreferences,
-                    modifier = Modifier.padding(16.dp)
-                )
-            }
-
-            // ── 4. Active Triggers Summary ─────────────────────────────────
+            // ── 3. Active Triggers Summary ─────────────────────────────────
             Text(
                 text = stringResource(R.string.info_triggers_label),
                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),

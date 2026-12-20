@@ -50,6 +50,7 @@ import com.akslabs.circletosearch.CircleToSearchAccessibilityService
 import com.akslabs.circletosearch.data.*
 import com.akslabs.circletosearch.isAccessibilityServiceEnabled
 import com.akslabs.circletosearch.ui.components.DonateBottomSheet
+import com.akslabs.circletosearch.ui.components.SearchPrivacyControls
 import com.akslabs.circletosearch.ui.components.UnifiedSearchMethodSelector
 import com.akslabs.circletosearch.utils.UIPreferences
 import androidx.core.app.ActivityOptionsCompat
@@ -257,6 +258,10 @@ private fun SettingsRootScreen(
             )
         }
 
+        Spacer(modifier = Modifier.height(16.dp))
+        SettingsGroup {
+            SearchPrivacyControls(uiPreferences = state.uiPreferences)
+        }
         Spacer(modifier = Modifier.height(24.dp))
     }
 }

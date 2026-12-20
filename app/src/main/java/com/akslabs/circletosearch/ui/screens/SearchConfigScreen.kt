@@ -26,6 +26,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.akslabs.circletosearch.R
 import com.akslabs.circletosearch.data.SearchEngine
+import com.akslabs.circletosearch.ui.components.SearchPrivacyControls
 import com.akslabs.circletosearch.ui.components.UnifiedSearchMethodSelector
 import com.akslabs.circletosearch.utils.UIPreferences
 
@@ -255,6 +256,23 @@ fun SearchConfigScreen(
                         }
                     )
                 }
+            }
+
+            // ── 4. Privacy & Performance ───────────────────────────────────
+            Text(
+                text = stringResource(R.string.section_privacy_performance),
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(start = 4.dp, top = 4.dp)
+            )
+
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                SearchPrivacyControls(uiPreferences = uiPreferences)
             }
 
             Spacer(modifier = Modifier.height(16.dp))
