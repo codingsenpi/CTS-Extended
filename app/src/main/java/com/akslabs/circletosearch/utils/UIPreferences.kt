@@ -25,6 +25,12 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.channels.awaitClose
 
+enum class VisualSearchMode {
+    INSTANT,
+    ASK,
+    OFFLINE,
+}
+
 class UIPreferences(context: Context) {
     private val prefs: SharedPreferences = context.applicationContext.getSharedPreferences("ui_prefs", Context.MODE_PRIVATE)
     
@@ -35,6 +41,8 @@ class UIPreferences(context: Context) {
         private const val KEY_SHOW_FRIENDLY_MESSAGES = "show_friendly_messages"
         private const val KEY_SEARCH_ENGINE_ORDER = "search_engine_order"
         private const val KEY_USE_GOOGLE_LENS_ONLY = "use_google_lens_only"
+        private const val KEY_VISUAL_SEARCH_MODE = "visual_search_mode"
+        private const val KEY_TAB_PRELOADING = "tab_preloading_enabled"
     }
 
     fun observeUseGoogleLensOnly(): Flow<Boolean> = callbackFlow {
@@ -97,5 +105,36 @@ class UIPreferences(context: Context) {
 
     fun setSearchEngineOrder(order: String) {
         prefs.edit().putString(KEY_SEARCH_ENGINE_ORDER, order).apply()
+    }
+
+    fun getVisualSearchMode(): VisualSearchMode {
+        val raw = prefs.getString(KEY_VISUAL_SEARCH_MODE, VisualSearchMode.INSTANT.name)
+        return runCatching { VisualSearchMode.valueOf(raw ?: VisualSearchMode.INSTANT.name) }
+            .getOrDefault(VisualSearchMode.INSTANT)
+    }
+
+    fun setVisualSearchMode(mode: VisualSearchMode) {
+        prefs.edit().putString(KEY_VISUAL_SEARCH_MODE, mode.name).commit()
+    }
+
+    fun observeVisualSearchMode(): Flow<VisualSearchMode> = callbackFlow {
+        val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
+            if (key == KEY_VISUAL_SEARCH_MODE) {
+                trySend(getVisualSearchMode())
+            }
+        }
+        prefs.registerOnSharedPreferenceChangeListener(listener)
+        trySend(getVisualSearchMode())
+        awaitClose {
+            prefs.unregisterOnSharedPreferenceChangeListener(listener)
+        }
+    }
+
+    fun isTabPreloadingEnabled(): Boolean {
+        return prefs.getBoolean(KEY_TAB_PRELOADING, true)
+    }
+
+    fun setTabPreloadingEnabled(isEnabled: Boolean) {
+        prefs.edit().putBoolean(KEY_TAB_PRELOADING, isEnabled).apply()
     }
 }
