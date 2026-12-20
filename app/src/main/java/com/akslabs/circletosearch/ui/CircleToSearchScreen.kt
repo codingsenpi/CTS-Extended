@@ -200,6 +200,7 @@ import com.akslabs.circletosearch.utils.ImageUtils
 import com.akslabs.circletosearch.utils.InstantOcrScanner
 import com.akslabs.circletosearch.utils.InstantOcrStore
 import com.akslabs.circletosearch.utils.OcrLanguagePreferences
+import com.akslabs.circletosearch.utils.VisualSearchMode
 import com.akslabs.circletosearch.utils.QrResult
 import com.akslabs.circletosearch.utils.QrResultWithBounds
 import dev.davidv.translator.languageNameComparator
@@ -369,6 +370,8 @@ fun CircleToSearchScreen(
     // that occurs when a write comes from a different activity instance.
     val isGoogleLensOnly by uiPreferences.observeUseGoogleLensOnly()
         .collectAsState(initial = uiPreferences.isUseGoogleLensOnly())
+    val visualSearchMode by uiPreferences.observeVisualSearchMode()
+        .collectAsState(initial = uiPreferences.getVisualSearchMode())
     
     // Effective state: use override if provided by trigger, else use global preference
     val effectiveLensOnly = searchModeOverride ?: isGoogleLensOnly
@@ -1156,8 +1159,8 @@ fun CircleToSearchScreen(
                         view.clearHistory()
                     }
                     loadedEngines[engine] = true
-                    // When the active engine finishes loading, start preloading remaining engines in background
-                    if (engine == selectedEngine) {
+                    // When the active engine finishes loading, preload remaining engines in background if enabled
+                    if (engine == selectedEngine && uiPreferences.isTabPreloadingEnabled()) {
                         scope.launch {
                             activeEngines.forEach { otherEngine ->
                                 if (otherEngine != selectedEngine && !initializedEngines.contains(otherEngine)) {
@@ -1338,6 +1341,14 @@ fun CircleToSearchScreen(
     }
 
     fun executeTextSearch(query: String) {
+        if (visualSearchMode == VisualSearchMode.OFFLINE) {
+            android.widget.Toast.makeText(
+                context,
+                context.getString(R.string.toast_offline_search_disabled),
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
         val trimmed = query.trim()
         if (trimmed.isEmpty()) return
 
@@ -1645,10 +1656,13 @@ fun CircleToSearchScreen(
                     }
                 }
                 
-                // Update searchUrl when engine changes
-                LaunchedEffect(selectedEngine, preloadedUrls) {
+                // Update searchUrl and lazily initialize tab when engine changes (essential when tab preloading is OFF)
+                LaunchedEffect(selectedEngine, preloadedUrls, isSearching) {
                     if (preloadedUrls.containsKey(selectedEngine)) {
                         searchUrl = preloadedUrls[selectedEngine]
+                        if (isSearching && !initializedEngines.contains(selectedEngine)) {
+                            initializedEngines.add(selectedEngine)
+                        }
                     }
                 }
 
@@ -2578,7 +2592,9 @@ fun CircleToSearchScreen(
                                                 selectionAnim.snapTo(0f)
                                                 selectionAnim.animateTo(1f, tween(600))
                                                 selectedBitmap = screenshot
-                                                isSearching = true
+                                                if (visualSearchMode == VisualSearchMode.INSTANT) {
+                                                    isSearching = true
+                                                }
                                             }
                                         }
                                     }
@@ -2669,13 +2685,14 @@ fun CircleToSearchScreen(
                     val screenWidth = androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp
                     val screenHeight = androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp.dp
                     val centerX = (leftDp + rightDp) / 2
+                    val toolbarWidth = if (visualSearchMode == VisualSearchMode.ASK && !isSearching) 360.dp else 320.dp
                     Box(
                         modifier = Modifier
                             .offset(
-                                x = (centerX - 160.dp).coerceIn(0.dp, screenWidth - 320.dp),
+                                x = (centerX - toolbarWidth / 2).coerceIn(0.dp, (screenWidth - toolbarWidth).coerceAtLeast(0.dp)),
                                 y = if (topPx > 200f) (topDp - 72.dp).coerceAtLeast(16.dp) else (bottomDp + 16.dp).coerceAtMost(screenHeight - 80.dp)
                             )
-                            .width(320.dp),
+                            .widthIn(max = toolbarWidth),
                         contentAlignment = Alignment.Center
                     ) {
                         androidx.compose.material3.Surface(
@@ -2726,6 +2743,25 @@ fun CircleToSearchScreen(
                                             fontWeight = androidx.compose.ui.text.font.FontWeight.Normal
                                         )
                                     )
+                                }
+
+                                if (visualSearchMode == VisualSearchMode.ASK && !isSearching) {
+                                    androidx.compose.material3.Button(
+                                        onClick = {
+                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                            isSearching = true
+                                        },
+                                        modifier = Modifier
+                                            .height(40.dp)
+                                            .padding(end = 4.dp),
+                                        shape = CircleShape,
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)
+                                    ) {
+                                        Text(
+                                            stringResource(R.string.action_search_selection),
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
                                 }
 
                                 // SAVE
