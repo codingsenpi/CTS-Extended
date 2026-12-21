@@ -9,11 +9,13 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AutoFixHigh
 import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ManageSearch
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -25,6 +27,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.akslabs.circletosearch.R
+import com.akslabs.circletosearch.data.SearchEngine
 import com.akslabs.circletosearch.utils.UIPreferences
 import com.akslabs.circletosearch.utils.VisualSearchMode
 
@@ -250,3 +253,139 @@ fun SearchPrivacyControls(
     }
 }
 
+/**
+ * Shared Text Search Engine chips (including Ecosia, Qwant, Perplexity, Custom %s)
+ * and AI Image Prompt inputs for Duck.ai and Brave Leo.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun TextEnginesAndAiControls(
+    uiPreferences: UIPreferences,
+    modifier: Modifier = Modifier
+) {
+    val enabledIds = remember {
+        mutableStateListOf(*uiPreferences.getEnabledTextEngineIds().toTypedArray())
+    }
+    var customEnabled by remember { mutableStateOf(uiPreferences.isCustomTextEngineEnabled()) }
+    var customName by remember { mutableStateOf(uiPreferences.getCustomTextEngineName()) }
+    var customUrl by remember { mutableStateOf(uiPreferences.getCustomTextEngineUrl()) }
+
+    var duckPrompt by remember { mutableStateOf(uiPreferences.getAiPrompt(SearchEngine.DuckAI)) }
+    var leoPrompt by remember { mutableStateOf(uiPreferences.getAiPrompt(SearchEngine.BraveLeo)) }
+
+    Column(modifier = modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Text(
+            text = stringResource(R.string.section_text_engines),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.5.sp
+            ),
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = stringResource(R.string.section_text_engines_subtitle),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            SearchEngine.textEngines().forEach { engine ->
+                val selected = enabledIds.contains(engine.id)
+                FilterChip(
+                    selected = selected,
+                    onClick = {
+                        if (selected) {
+                            if (enabledIds.size > 1 || customEnabled) {
+                                enabledIds.remove(engine.id)
+                            }
+                        } else {
+                            enabledIds.add(engine.id)
+                        }
+                        uiPreferences.setEnabledTextEngineIds(enabledIds.toSet())
+                    },
+                    label = { Text(engine.getDisplayName(LocalContext.current)) },
+                    leadingIcon = if (selected) {
+                        { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                    } else null
+                )
+            }
+            FilterChip(
+                selected = customEnabled,
+                onClick = {
+                    val next = !customEnabled
+                    if (next || enabledIds.isNotEmpty()) {
+                        customEnabled = next
+                        uiPreferences.setCustomTextEngineEnabled(next)
+                    }
+                },
+                label = { Text(stringResource(R.string.engine_custom)) },
+                leadingIcon = if (customEnabled) {
+                    { Icon(Icons.Default.Check, contentDescription = null, modifier = Modifier.size(16.dp)) }
+                } else null
+            )
+        }
+
+        if (customEnabled) {
+            OutlinedTextField(
+                value = customName,
+                onValueChange = {
+                    customName = it
+                    uiPreferences.setCustomTextEngineName(it)
+                },
+                label = { Text(stringResource(R.string.custom_engine_name_label)) },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+            OutlinedTextField(
+                value = customUrl,
+                onValueChange = {
+                    customUrl = it
+                    uiPreferences.setCustomTextEngineUrl(it)
+                },
+                label = { Text(stringResource(R.string.custom_engine_url_label)) },
+                placeholder = { Text("https://searx.example/search?q=%s") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+
+        HorizontalDivider(
+            modifier = Modifier.padding(vertical = 4.dp),
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
+        )
+
+        Text(
+            text = stringResource(R.string.section_ai_prompts),
+            style = MaterialTheme.typography.labelLarge.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 0.5.sp
+            ),
+            color = MaterialTheme.colorScheme.primary
+        )
+
+        OutlinedTextField(
+            value = duckPrompt,
+            onValueChange = {
+                duckPrompt = it
+                uiPreferences.setAiPrompt(SearchEngine.DuckAI, it)
+            },
+            label = { Text(stringResource(R.string.ai_prompt_label, SearchEngine.DuckAI.name)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+
+        OutlinedTextField(
+            value = leoPrompt,
+            onValueChange = {
+                leoPrompt = it
+                uiPreferences.setAiPrompt(SearchEngine.BraveLeo, it)
+            },
+            label = { Text(stringResource(R.string.ai_prompt_label, SearchEngine.BraveLeo.name)) },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth()
+        )
+    }
+}

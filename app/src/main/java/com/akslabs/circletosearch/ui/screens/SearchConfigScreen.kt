@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.akslabs.circletosearch.R
 import com.akslabs.circletosearch.data.SearchEngine
 import com.akslabs.circletosearch.ui.components.SearchPrivacyControls
+import com.akslabs.circletosearch.ui.components.TextEnginesAndAiControls
 import com.akslabs.circletosearch.ui.components.UnifiedSearchMethodSelector
 import com.akslabs.circletosearch.utils.UIPreferences
 
@@ -273,6 +274,16 @@ fun SearchConfigScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 SearchPrivacyControls(uiPreferences = uiPreferences)
+            }
+
+            // ── 5. Text Engines & AI Prompts ───────────────────────────────
+            Surface(
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerLow,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                TextEnginesAndAiControls(uiPreferences = uiPreferences)
             }
 
             Spacer(modifier = Modifier.height(16.dp))
