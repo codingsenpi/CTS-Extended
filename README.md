@@ -70,7 +70,7 @@ To use CTS-Extended with the navigation pill gesture on HyperOS:
 ## Download
 
 Download the latest universal APK from the [Releases](https://github.com/codingsenpi/CTS-Extended/releases) page:
-- [**CTS-Extended-v0.7.apk**](https://github.com/codingsenpi/CTS-Extended/releases/tag/v0.7)
+- [**CTS-Extended-v0.8.apk**](https://github.com/codingsenpi/CTS-Extended/releases/tag/v0.8)
 
 ---
 
