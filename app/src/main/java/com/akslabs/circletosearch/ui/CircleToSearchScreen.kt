@@ -430,12 +430,23 @@ fun CircleToSearchScreen(
     }
     val searchEngines = preferredOrder
     var isTextSearchMode by remember { mutableStateOf(false) }
-    val activeEngines = remember(searchEngines, isTextSearchMode) {
-        if (isTextSearchMode) searchEngines.filter { it != SearchEngine.TinEye } else searchEngines
-    }
-
     // Support Settings Sheet
     var showSettingsScreen by remember { mutableStateOf(false) }
+
+    val customEngineName = remember(showSettingsScreen) { uiPreferences.getCustomTextEngineName() }
+    val customEngineUrl = remember(showSettingsScreen) { uiPreferences.getCustomTextEngineUrl() }
+    val enabledTextEngines = remember(showSettingsScreen) {
+        val ids = uiPreferences.getEnabledTextEngineIds()
+        val list = SearchEngine.textEngines().filter { it.id in ids }.toMutableList()
+        if (uiPreferences.isCustomTextEngineEnabled() && uiPreferences.getCustomTextEngineUrl().isNotBlank()) {
+            list.add(SearchEngine.Custom)
+        }
+        if (list.isEmpty()) list.add(SearchEngine.Google)
+        list.toList()
+    }
+    val activeEngines = remember(searchEngines, enabledTextEngines, isTextSearchMode) {
+        if (isTextSearchMode) enabledTextEngines else searchEngines
+    }
 
     // OCR Language Picker Dialog
     var showOcrLangDialog by remember { mutableStateOf(false) }
@@ -479,6 +490,7 @@ fun CircleToSearchScreen(
     var selectedEngine by remember(searchEngines) { mutableStateOf<SearchEngine>(searchEngines.first()) }
     var searchUrl by remember { mutableStateOf<String?>(null) }
     var encodedUploadImage by remember { mutableStateOf<com.akslabs.circletosearch.utils.EncodedImage?>(null) }
+    val aiAutopostPending = remember { mutableMapOf<SearchEngine, Pair<com.akslabs.circletosearch.utils.EncodedImage, String>>() }
     var isDarkMode by remember { mutableStateOf(uiPreferences.isDarkMode()) }
     var pageBackgroundColor by remember(isDarkMode) { mutableStateOf(if (isDarkMode) Color(0xFF161616) else Color.White) }
     var refreshingEngine by remember { mutableStateOf<SearchEngine?>(null) }
@@ -734,14 +746,30 @@ fun CircleToSearchScreen(
 
             currentPathPoints.clear() // Clear path points so strokes never linger
 
-            if (rect.width() > 10 && rect.height() > 10) {
+            // Degenerate strokes (flat line or long-press drift) select intersecting words instead of cropping
+            val rawW = maxX - minX
+            val rawH = maxY - minY
+            val minDim = with(density) { 16.dp.toPx() }
+            val degenerate = bmp != null && instantWords != null && (rawH < minDim || rawW < minDim)
+            if (degenerate) {
+                val t = fitMapping(viewW.toFloat(), viewH.toFloat(), bmp!!.width.toFloat(), bmp.height.toFloat())
+                val pad = with(density) { 8.dp.toPx() }
+                pendingWordSelectRegion = android.graphics.Rect(
+                    t.unmapX(minX - pad).toInt().coerceIn(0, bmp.width),
+                    t.unmapY(minY - pad).toInt().coerceIn(0, bmp.height),
+                    t.unmapX(maxX + pad).toInt().coerceIn(0, bmp.width),
+                    t.unmapY(maxY + pad).toInt().coerceIn(0, bmp.height),
+                )
+            } else if (rect.width() > 10 && rect.height() > 10) {
                 if (bmp != null) {
                     selectionRect = rect
                     val t = fitMapping(viewW.toFloat(), viewH.toFloat(), bmp.width.toFloat(), bmp.height.toFloat())
                     selectedBitmap = ImageUtils.cropBitmap(bmp, fitCrop(rect, t, bmp.width, bmp.height))
                     scope.launch {
                         selectionAnim.animateTo(1f, tween(600))
-                        isSearching = true
+                        if (visualSearchMode == VisualSearchMode.INSTANT) {
+                            isSearching = true
+                        }
                     }
                 } else {
                     android.widget.Toast.makeText(
@@ -762,6 +790,7 @@ fun CircleToSearchScreen(
             selectedBitmap = null
             isSearching = false
             isTextSearchMode = false
+            pendingWordSelectRegion = null
             currentPathPoints.clear()
             selectionAnim.snapTo(0f)
             // The canvas image changed: drop entities extracted for the previous image and
@@ -930,9 +959,24 @@ fun CircleToSearchScreen(
         runCatching { popup.show() }
     }
 
+    fun maybeInjectAiAutopost(webView: WebView, engine: SearchEngine) {
+        val pending = aiAutopostPending[engine] ?: return
+        val script = com.akslabs.circletosearch.utils.AiChatUploader.autopostScript(
+            engine = engine,
+            image = pending.first,
+            prompt = pending.second,
+        )
+        if (script.isNotEmpty()) {
+            webView.evaluateJavascript(script, null)
+        }
+    }
+
     // Helper to create and configure WebView
     fun createWebView(ctx: android.content.Context, engine: SearchEngine): WebView {
         return WebView(ctx).apply {
+            if (engine.aiChatUrl != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            }
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -1158,6 +1202,9 @@ fun CircleToSearchScreen(
                         view.tag = null
                         view.clearHistory()
                     }
+                    if (view != null && view.tag == "ai-autopost") {
+                        maybeInjectAiAutopost(view, engine)
+                    }
                     loadedEngines[engine] = true
                     // When the active engine finishes loading, preload remaining engines in background if enabled
                     if (engine == selectedEngine && uiPreferences.isTabPreloadingEnabled()) {
@@ -1166,24 +1213,6 @@ fun CircleToSearchScreen(
                                 if (otherEngine != selectedEngine && !initializedEngines.contains(otherEngine)) {
                                     delay(400)
                                     initializedEngines.add(otherEngine)
-                                    val otherUrl = preloadedUrls[otherEngine]
-                                    val otherWv = webViews[otherEngine]
-                                    if (otherUrl != null && otherWv != null) {
-                                        if (otherUrl.startsWith("direct-upload:")) {
-                                            encodedUploadImage?.let { img ->
-                                                otherWv.tag = "direct-upload"
-                                                val (base, html) = ImageSearchUploader.uploadPage(
-                                                    engine = otherEngine,
-                                                    image = img,
-                                                    language = java.util.Locale.getDefault().language,
-                                                )
-                                                otherWv.loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
-                                            }
-                                        } else {
-                                            otherWv.tag = null
-                                            otherWv.loadUrl(otherUrl)
-                                        }
-                                    }
                                 }
                             }
                         }
@@ -1268,6 +1297,12 @@ fun CircleToSearchScreen(
 
                 override fun onConsoleMessage(consoleMessage: android.webkit.ConsoleMessage?): Boolean {
                     val msg = consoleMessage?.message() ?: return super.onConsoleMessage(consoleMessage)
+                    if (msg.contains("AIPOST[")) {
+                        android.util.Log.d("AiAutopost", msg)
+                        if (msg.endsWith("sent")) {
+                            aiAutopostPending.remove(engine)
+                        }
+                    }
                     if (msg.contains("DIRECT[")) {
                         android.util.Log.d("DirectUpload", msg)
                         loadedEngines[engine] = true
@@ -1358,6 +1393,7 @@ fun CircleToSearchScreen(
         selectedBitmap = null
         selectionRect = null
         encodedUploadImage = null
+        aiAutopostPending.clear()
         refreshingEngine = null
         searchUrl = null
         pageBackgroundColor = if (isDarkMode) Color(0xFF161616) else Color.White
@@ -1370,32 +1406,25 @@ fun CircleToSearchScreen(
             it.stopLoading()
         }
 
-        // 2. Ensure selected engine is text-capable (exclude TinEye)
-        val textEngines = searchEngines.filter { it != SearchEngine.TinEye }
-        if (selectedEngine == SearchEngine.TinEye || !textEngines.contains(selectedEngine)) {
+        // 2. Ensure selected engine is in enabled text engines
+        val textEngines = enabledTextEngines
+        if (!textEngines.contains(selectedEngine)) {
             selectedEngine = textEngines.firstOrNull() ?: SearchEngine.Google
         }
 
-        // 3. Generate text search URLs for all text engines
-        val encoded = try {
-            java.net.URLEncoder.encode(trimmed, "UTF-8")
-        } catch (_: Exception) {
-            android.net.Uri.encode(trimmed)
-        }
-        val googleUrl = if (isDarkMode) {
-            "https://www.google.com/search?q=$encoded&cs=1"
-        } else {
-            "https://www.google.com/search?q=$encoded"
-        }
-
+        // 3. Generate text search URLs for all enabled text engines
         textEngines.forEach { engine ->
-            val url = when (engine) {
-                SearchEngine.Google -> googleUrl
-                SearchEngine.Bing -> "https://www.bing.com/search?q=$encoded"
-                SearchEngine.Yandex -> "https://yandex.com/search/?text=$encoded"
-                else -> googleUrl
+            if (engine is SearchEngine.DuckAI) {
+                runCatching {
+                    val cm = android.webkit.CookieManager.getInstance()
+                    cm.getCookie("https://duck.ai")?.split(";")?.forEach { pair ->
+                        val name = pair.substringBefore("=").trim()
+                        if (name.isNotEmpty()) cm.setCookie("https://duck.ai", "$name=; Max-Age=0; path=/")
+                    }
+                    cm.flush()
+                }
             }
-            preloadedUrls[engine] = url
+            preloadedUrls[engine] = engine.textSearchUrl(trimmed, isDarkMode, customEngineUrl)
         }
 
         // 4. Set current searchUrl and initialize active engine
@@ -1403,12 +1432,6 @@ fun CircleToSearchScreen(
         searchUrl = activeUrl
         if (!initializedEngines.contains(selectedEngine)) {
             initializedEngines.add(selectedEngine)
-        }
-        if (activeUrl != null && webViews.containsKey(selectedEngine)) {
-            webViews[selectedEngine]?.let { wv ->
-                wv.tag = null
-                wv.loadUrl(activeUrl)
-            }
         }
 
         isLoading = false
@@ -1419,16 +1442,14 @@ fun CircleToSearchScreen(
             scaffoldState.bottomSheetState.expand()
         }
 
-        // 6. Background preload fallback for remaining text engines
-        scope.launch {
-            delay(2500)
-            textEngines.forEach { engine ->
-                if (engine != selectedEngine && !initializedEngines.contains(engine)) {
-                    delay(400)
-                    initializedEngines.add(engine)
-                    val bgUrl = preloadedUrls[engine]
-                    if (bgUrl != null && webViews.containsKey(engine)) {
-                        webViews[engine]?.loadUrl(bgUrl)
+        // 6. Background preload fallback for remaining text engines (if enabled)
+        if (uiPreferences.isTabPreloadingEnabled()) {
+            scope.launch {
+                delay(2500)
+                textEngines.forEach { engine ->
+                    if (engine != selectedEngine && !initializedEngines.contains(engine)) {
+                        delay(400)
+                        initializedEngines.add(engine)
                     }
                 }
             }
@@ -1532,7 +1553,7 @@ fun CircleToSearchScreen(
                             },
                             text = {
                                 Text(
-                                    engine.getDisplayName(context),
+                                    engine.getDisplayName(context, customEngineName),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                     ),
@@ -1568,6 +1589,7 @@ fun CircleToSearchScreen(
                 // Reset search state when bitmap changes (new area selected)
                 LaunchedEffect(selectedBitmap) {
                     encodedUploadImage = null
+                    aiAutopostPending.clear()
                     refreshingEngine = null
                     searchUrl = null
                     pageBackgroundColor = if (isDarkMode) Color(0xFF161616) else Color.White
@@ -1580,9 +1602,12 @@ fun CircleToSearchScreen(
                     }
                 }
 
-                LaunchedEffect(selectedBitmap) {
-                    if (selectedBitmap != null) {
+                LaunchedEffect(selectedBitmap, isSearching) {
+                    if (selectedBitmap != null && isSearching) {
                         isTextSearchMode = false
+                        if (!searchEngines.contains(selectedEngine)) {
+                            selectedEngine = searchEngines.first()
+                        }
                         isLoading = true
                         
                         val effectiveLensOnly = searchModeOverride ?: isGoogleLensOnly
@@ -1623,8 +1648,11 @@ fun CircleToSearchScreen(
                         }
                         encodedUploadImage = encoded
 
-                        // 4. Generate direct-upload markers for ALL engines
+                        // 4. Generate direct-upload markers & AI payloads for ALL image engines
                         searchEngines.forEach { engine ->
+                            if (engine.aiChatUrl != null && !aiAutopostPending.containsKey(engine)) {
+                                aiAutopostPending[engine] = encoded to uiPreferences.getAiPrompt(engine)
+                            }
                             if (!preloadedUrls.containsKey(engine)) {
                                 preloadedUrls[engine] = "direct-upload:${engine.name}"
                             }
@@ -1643,13 +1671,15 @@ fun CircleToSearchScreen(
                         
                         isLoading = false
                         
-                        // Safety fallback: if onPageFinished does not fire within 2.5s, preload remaining engines in background
-                        scope.launch {
-                            delay(2500)
-                            searchEngines.forEach { engine ->
-                                if (engine != selectedEngine && !initializedEngines.contains(engine)) {
-                                    delay(400)
-                                    initializedEngines.add(engine)
+                        // Safety fallback: if onPageFinished does not fire within 2.5s, preload remaining engines if enabled
+                        if (uiPreferences.isTabPreloadingEnabled()) {
+                            scope.launch {
+                                delay(2500)
+                                searchEngines.forEach { engine ->
+                                    if (engine != selectedEngine && !initializedEngines.contains(engine)) {
+                                        delay(400)
+                                        initializedEngines.add(engine)
+                                    }
                                 }
                             }
                         }
@@ -1663,6 +1693,9 @@ fun CircleToSearchScreen(
                         if (isSearching && !initializedEngines.contains(selectedEngine)) {
                             initializedEngines.add(selectedEngine)
                         }
+                    }
+                    if (!isTextSearchMode && selectedEngine.aiChatUrl != null) {
+                        webViews[selectedEngine]?.let { maybeInjectAiAutopost(it, selectedEngine) }
                     }
                 }
 
@@ -1738,7 +1771,10 @@ fun CircleToSearchScreen(
                                                 webViews[engine] = wv
                                             }
                                         }
-                                        if (url.startsWith("direct-upload:")) {
+                                        if (!isTextSearchMode && engine.aiChatUrl != null) {
+                                            webView.tag = "ai-autopost"
+                                            webView.loadUrl(engine.aiChatUrl!!)
+                                        } else if (url.startsWith("direct-upload:")) {
                                             encodedUploadImage?.let { img ->
                                                 webView.tag = "direct-upload"
                                                 val (base, html) = ImageSearchUploader.uploadPage(
@@ -1749,14 +1785,14 @@ fun CircleToSearchScreen(
                                                 webView.loadDataWithBaseURL(base, html, "text/html", "UTF-8", null)
                                             }
                                         } else {
-                                            webView.tag = null
+                                            webView.tag = url
                                             webView.loadUrl(url)
                                         }
                                         webView
                                     },
                                     update = { webView ->
-                                        if (!url.startsWith("direct-upload:") && webView.url != url && url != webView.originalUrl) {
-                                            webView.tag = null
+                                        if (!url.startsWith("direct-upload:") && webView.tag != url && webView.url != url && url != webView.originalUrl) {
+                                            webView.tag = url
                                             webView.loadUrl(url)
                                         }
                                     },
@@ -2745,25 +2781,6 @@ fun CircleToSearchScreen(
                                     )
                                 }
 
-                                if (visualSearchMode == VisualSearchMode.ASK && !isSearching) {
-                                    androidx.compose.material3.Button(
-                                        onClick = {
-                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
-                                            isSearching = true
-                                        },
-                                        modifier = Modifier
-                                            .height(40.dp)
-                                            .padding(end = 4.dp),
-                                        shape = CircleShape,
-                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)
-                                    ) {
-                                        Text(
-                                            stringResource(R.string.action_search_selection),
-                                            style = MaterialTheme.typography.labelLarge
-                                        )
-                                    }
-                                }
-
                                 // SAVE
                                 androidx.compose.material3.FilledTonalButton(
                                     onClick = {
@@ -2821,6 +2838,25 @@ fun CircleToSearchScreen(
                                             fontWeight = androidx.compose.ui.text.font.FontWeight.Normal
                                         )
                                     )
+                                }
+
+                                if (visualSearchMode == VisualSearchMode.ASK && !isSearching) {
+                                    androidx.compose.material3.Button(
+                                        onClick = {
+                                            haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress)
+                                            isSearching = true
+                                        },
+                                        modifier = Modifier
+                                            .height(40.dp)
+                                            .padding(end = 4.dp),
+                                        shape = CircleShape,
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp)
+                                    ) {
+                                        Text(
+                                            stringResource(R.string.action_search_selection),
+                                            style = MaterialTheme.typography.labelLarge
+                                        )
+                                    }
                                 }
                             }
                         }
